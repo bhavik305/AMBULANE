@@ -82,14 +82,24 @@ class JourneyService:
             if assigned_lane not in ("LEFT", "CENTER", "RIGHT"):
                 assigned_lane = "CENTER"
 
-            # 2. Build Route and Corridor
+            # 2. Build Route and Corridor (validate every supplied coordinate)
             route_pts: List[RoutePoint] = []
             if req.route_points:
                 for pt in req.route_points:
-                    p_lat = pt.get("lat")
-                    p_lng = pt.get("lng")
-                    if p_lat is not None and p_lng is not None:
-                        route_pts.append(RoutePoint(lat=float(p_lat), lng=float(p_lng)))
+                    try:
+                        p_lat = float(pt["lat"])
+                        p_lng = float(pt["lng"])
+                    except (KeyError, TypeError, ValueError):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Each route point must contain numeric 'lat' and 'lng' fields",
+                        )
+                    if not (-90.0 <= p_lat <= 90.0) or not (-180.0 <= p_lng <= 180.0):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Route point ({p_lat}, {p_lng}) out of bounds",
+                        )
+                    route_pts.append(RoutePoint(lat=p_lat, lng=p_lng))
 
             # Fallback to straight segment between origin and destination if route_points empty
             if len(route_pts) < 2:
@@ -102,7 +112,7 @@ class JourneyService:
                 points=route_pts,
                 distance_m=req.distance_meters,
                 duration_s=req.duration_seconds,
-                source="google_maps" if req.route_points else "direct",
+                source="CLIENT_PROVIDED" if req.route_points else "DIRECT_SEGMENT",
             )
             # Default road corridor width: 35 meters half-width (70m total corridor)
             corridor_obj = self._route_engine.get_route_corridor(route_obj, corridor_width_m=35.0)
@@ -130,35 +140,39 @@ class JourneyService:
             self._active_journey = journey
             self._active_corridor = corridor_obj
 
-            # 4. Synchronize fixed lane with device_service
+            # 4. Synchronize fixed lane with device_service (preserving existing approach)
             try:
                 from device_service import get_device_service
-                get_device_service().update_ambulance_config(
-                    AmbulanceConfigRequest(
-                        ambulance_id=req.ambulance_id,
-                        configured_lane=assigned_lane,
-                        configured_approach="NORTH_SOUTH",
+                dev_svc = get_device_service()
+                dev = dev_svc.get_device(req.ambulance_id)
+                if dev is not None:
+                    dev_svc.update_ambulance_config(
+                        AmbulanceConfigRequest(
+                            ambulance_id=req.ambulance_id,
+                            configured_lane=assigned_lane,
+                            configured_approach=dev.configured_approach or "NORTH_SOUTH",
+                            auth_token=dev.auth_token,
+                        )
                     )
-                )
             except Exception as exc:
                 logger.warning("Could not sync ambulance config in device_service: %s", exc)
 
-            # 5. Update ambulance state emergency flag in websocket_manager
+            # 5. Update emergency flag WITHOUT refreshing stale GPS timestamps!
             try:
                 from websocket_manager import get_ws_manager
                 ws_mgr = get_ws_manager()
                 amb_state = ws_mgr.ambulance_state
                 if amb_state is not None:
-                    # Activate emergency mode
                     new_amb = AmbulanceState(
                         lat=amb_state.lat,
                         lng=amb_state.lng,
                         speed_kmh=amb_state.speed_kmh,
                         heading_deg=amb_state.heading_deg,
                         emergency=True,
-                        ts=time.time(),
+                        ts=amb_state.ts,
                         ambulance_id=req.ambulance_id,
-                        received_at=time.time(),
+                        received_at=amb_state.received_at,
+                        simulated=amb_state.simulated,
                     )
                     ws_mgr.set_ambulance_state(new_amb)
             except Exception as exc:
@@ -191,7 +205,7 @@ class JourneyService:
             self._active_journey = None
             self._active_corridor = None
 
-            # Reset ambulance emergency state in websocket_manager
+            # Reset ambulance emergency state WITHOUT refreshing stale GPS timestamps
             try:
                 from websocket_manager import get_ws_manager
                 ws_mgr = get_ws_manager()
@@ -203,9 +217,10 @@ class JourneyService:
                         speed_kmh=amb_state.speed_kmh,
                         heading_deg=amb_state.heading_deg,
                         emergency=False,
-                        ts=time.time(),
-                        ambulance_id=req.ambulance_id,
-                        received_at=time.time(),
+                        ts=amb_state.ts,
+                        ambulance_id=amb_state.ambulance_id or req.ambulance_id,
+                        received_at=amb_state.received_at,
+                        simulated=amb_state.simulated,
                     )
                     ws_mgr.set_ambulance_state(new_amb)
             except Exception as exc:

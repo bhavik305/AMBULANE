@@ -25,11 +25,19 @@ class _OperatorMapScreenState extends State<OperatorMapScreen> {
 
     final ambLatLng = LatLng(amb.latitude, amb.longitude);
 
-    final routePoints = [
-      LatLng(amb.latitude - 0.002, amb.longitude),
-      LatLng(amb.latitude, amb.longitude),
-      LatLng(amb.latitude + 0.006, amb.longitude),
-    ];
+    // Use real route points from backend when in live mode; no fake vertical offsets
+    final routePoints = state.activeRoutePoints
+        .map((p) => LatLng(p['lat']!, p['lng']!))
+        .toList();
+
+    final tileBaseHttp = state.backendUrl
+        .replaceFirst(RegExp(r'^ws://'), 'http://')
+        .replaceFirst(RegExp(r'^wss://'), 'https://')
+        .replaceAll(RegExp(r'/ws/.*$'), '')
+        .replaceAll(RegExp(r'/$'), '');
+    final tileUrlTemplate = state.useBackend && tileBaseHttp.isNotEmpty
+        ? '$tileBaseHttp/api/map/tiles/{z}/{x}/{y}.png'
+        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -73,25 +81,28 @@ class _OperatorMapScreenState extends State<OperatorMapScreen> {
               initialZoom: 16.0,
             ),
             children: [
-              // Dark map tiles (CartoDB Dark Matter)
+              // OpenStreetMap tiles via backend proxy in live mode
               TileLayer(
-                urlTemplate: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-                subdomains: const ['a', 'b', 'c', 'd'],
+                urlTemplate: tileUrlTemplate,
                 userAgentPackageName: 'com.evas.laneaware.evas_app',
+                errorTileCallback: (tile, error, stackTrace) {
+                  // Tile failures are handled gracefully without crashing the map
+                },
               ),
 
-              // Route corridor
-              PolylineLayer(
-                polylines: [
-                  Polyline(
-                    points: routePoints,
-                    strokeWidth: 3,
-                    color: state.isEmergencyActive
-                        ? AppColors.emergency.withOpacity(0.5)
-                        : AppColors.accent.withOpacity(0.3),
-                  ),
-                ],
-              ),
+              // Route corridor (rendered only when real route points exist)
+              if (routePoints.length >= 2)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: routePoints,
+                      strokeWidth: 4,
+                      color: state.isEmergencyActive
+                          ? AppColors.emergency.withOpacity(0.75)
+                          : AppColors.accent.withOpacity(0.55),
+                    ),
+                  ],
+                ),
 
               // Markers
               MarkerLayer(

@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>EVAS needs your location to detect whether your vehicle is ahead of an approaching ambulance.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>EVAS captures still images every 5 seconds to estimate your current road lane.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

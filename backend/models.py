@@ -43,6 +43,16 @@ class DeviceRegistration(BaseModel):
     road_corridor_id: Optional[str] = Field(default="CORRIDOR_MG_ROAD", description="Designated road corridor")
 
 
+class DevicePublicView(BaseModel):
+    """Public registration view that never exposes auth_token."""
+    device_id: str
+    role: DeviceRole
+    registered_at: float
+    configured_lane: Optional[str] = None
+    configured_approach: Optional[str] = None
+    road_corridor_id: Optional[str] = None
+
+
 class DeviceRegisterRequest(BaseModel):
     device_id: str = Field(..., min_length=1, description="Unique device ID to register")
     role: DeviceRole = Field(default=DeviceRole.NORMAL_VEHICLE, description="Device role: AMBULANCE or NORMAL_VEHICLE")
@@ -105,7 +115,7 @@ class AmbulanceTelemetry(BaseModel):
     @classmethod
     def _normalize_ambulance_fields(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            # Normalize latitude / longitude
+            data = dict(data)
             if "latitude" in data and "lat" not in data:
                 data["lat"] = data["latitude"]
             if "longitude" in data and "lng" not in data:
@@ -116,6 +126,10 @@ class AmbulanceTelemetry(BaseModel):
                 data["heading_deg"] = data["heading"]
             if "id" in data and "ambulance_id" not in data:
                 data["ambulance_id"] = data["id"]
+            if "vehicle_id" in data and "ambulance_id" not in data:
+                data["ambulance_id"] = data["vehicle_id"]
+            if "emergency_active" in data and "emergency" not in data:
+                data["emergency"] = bool(data["emergency_active"])
             if "timestamp" in data and "ts" not in data:
                 ts_val = data["timestamp"]
                 if isinstance(ts_val, (int, float)):
@@ -125,24 +139,34 @@ class AmbulanceTelemetry(BaseModel):
                         from datetime import datetime
                         data["ts"] = datetime.fromisoformat(ts_val.replace("Z", "+00:00")).timestamp()
                     except Exception:
-                        data["ts"] = time.time()
+                        pass  # Let Pydantic validation reject invalid timestamp
         return data
 
 
 class AmbulanceState(AmbulanceTelemetry):
     """The latest validated ambulance state held by the backend."""
 
-    # When the backend stores the state it may stamp its own received-at
-    # timestamp so the /status endpoint can report data freshness.
     received_at: Optional[float] = Field(
         default=None, description="Backend-side Unix timestamp when state was stored"
     )
+    simulated: bool = Field(
+        default=False, description="True if telemetry originated from simulation/demo"
+    )
 
     def is_stale(self, max_age_seconds: float = 30.0, current_time: Optional[float] = None) -> bool:
-        """Return True if state age exceeds max_age_seconds."""
+        """Return True if either device timestamp or received_at exceeds max_age_seconds."""
         now = current_time if current_time is not None else time.time()
-        effective_ts = self.received_at if self.received_at is not None else self.ts
-        return (now - effective_ts) > max_age_seconds
+        # Reject uptime-only timestamps (< year 2001) as stale unless simulated
+        if not self.simulated and self.ts < 1_000_000_000.0:
+            return True
+        if self.received_at is not None and (now - self.received_at) > max_age_seconds:
+            return True
+        # Also detect an old device reading uploaded late (allow small forward clock skew)
+        if not self.simulated and (now - self.ts) > max_age_seconds:
+            return True
+        if self.received_at is None and (now - self.ts) > max_age_seconds:
+            return True
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +224,7 @@ class VehicleTelemetry(BaseModel):
     @classmethod
     def _normalize_vehicle_fields(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            # Normalize aliases
+            data = dict(data)
             if "latitude" in data and "lat" not in data:
                 data["lat"] = data["latitude"]
             if "longitude" in data and "lng" not in data:
@@ -220,7 +244,7 @@ class VehicleTelemetry(BaseModel):
                         from datetime import datetime
                         data["ts"] = datetime.fromisoformat(ts_val.replace("Z", "+00:00")).timestamp()
                     except Exception:
-                        data["ts"] = time.time()
+                        pass  # Let Pydantic reject invalid timestamp
             if "lane" in data and data["lane"] is not None:
                 data["lane"] = str(data["lane"])
         return data
@@ -232,12 +256,22 @@ class VehicleState(VehicleTelemetry):
     received_at: Optional[float] = Field(
         default=None, description="Backend-side Unix timestamp when state was stored"
     )
+    simulated: bool = Field(
+        default=False, description="True if telemetry originated from simulation/demo"
+    )
 
     def is_stale(self, max_age_seconds: float = 30.0, current_time: Optional[float] = None) -> bool:
-        """Return True if state age exceeds max_age_seconds."""
+        """Return True if either device timestamp or received_at exceeds max_age_seconds."""
         now = current_time if current_time is not None else time.time()
-        effective_ts = self.received_at if self.received_at is not None else self.ts
-        return (now - effective_ts) > max_age_seconds
+        if not self.simulated and self.ts < 1_000_000_000.0:
+            return True
+        if self.received_at is not None and (now - self.received_at) > max_age_seconds:
+            return True
+        if not self.simulated and (now - self.ts) > max_age_seconds:
+            return True
+        if self.received_at is None and (now - self.ts) > max_age_seconds:
+            return True
+        return False
 
 
 # ---------------------------------------------------------------------------

@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
+from matching_engine import MatchingEngine, create_default_matching_engine
 from websocket_manager import get_ws_manager
-from matching_engine import create_default_matching_engine, MatchingEngine
 
 logger = logging.getLogger("backend.dispatch_service")
 
@@ -24,16 +24,18 @@ def get_matching_engine() -> MatchingEngine:
     return _matching_engine
 
 
-def _parse_lane(lane_val: Any) -> int:
-    """Normalize lane value to 1 (left), 2 (center), or 3 (right)."""
+def _parse_lane(lane_val: Any) -> Optional[int]:
+    """Normalize lane value to 1 (left), 2 (center), 3 (right), or None if unknown."""
     if lane_val is None:
-        return 2
+        return None
     s = str(lane_val).strip().upper()
     if s in ("1", "LEFT"):
         return 1
+    if s in ("2", "CENTER"):
+        return 2
     if s in ("3", "RIGHT"):
         return 3
-    return 2
+    return None
 
 
 async def dispatch_alerts_and_fleet(corridor=None) -> None:
@@ -42,7 +44,6 @@ async def dispatch_alerts_and_fleet(corridor=None) -> None:
     amb = ws_mgr.ambulance_state
     now = time.time()
 
-    # Resolve active journey and corridor
     active_journey_data = None
     try:
         from journey_service import get_journey_service
@@ -52,8 +53,8 @@ async def dispatch_alerts_and_fleet(corridor=None) -> None:
             active_journey_data = active_j.model_dump()
         if corridor is None:
             corridor = j_svc.get_active_corridor()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Journey service lookup error: %s", exc)
 
     vehicles = list(ws_mgr.all_vehicle_states().values())
 
@@ -66,14 +67,17 @@ async def dispatch_alerts_and_fleet(corridor=None) -> None:
     amb_lane_label = "CENTER"
     amb_lane_num = 2
     amb_payload = None
+    amb_stale = True
 
     if amb is not None:
+        amb_stale = amb.is_stale(max_age_seconds=20.0)
         try:
             from device_service import get_device_service
             amb_cfg = get_device_service().get_ambulance_config(amb.ambulance_id or "AMB01")
-            amb_lane_label = amb_cfg.get("configured_lane", "CENTER").upper()
-        except Exception:
-            pass
+            if amb_cfg.get("configured_lane"):
+                amb_lane_label = str(amb_cfg["configured_lane"]).upper()
+        except Exception as exc:
+            logger.debug("Device service lookup error: %s", exc)
         amb_lane_num = 1 if amb_lane_label == "LEFT" else (3 if amb_lane_label == "RIGHT" else 2)
         amb_payload = {
             "id": amb.ambulance_id or "AMB01",
@@ -82,14 +86,19 @@ async def dispatch_alerts_and_fleet(corridor=None) -> None:
             "speed_kmh": amb.speed_kmh,
             "heading_deg": amb.heading_deg,
             "emergency": amb.emergency,
+            "ts": amb.ts,
+            "received_at": amb.received_at,
+            "is_stale": amb_stale,
+            "simulated": amb.simulated,
             "lane": amb_lane_num,
             "lane_label": amb_lane_label,
         }
 
-    # 1. Dispatch fleet update for Live Map, Fleet monitoring & Traffic Signals
+    # 1. Broadcast fleet update
     fleet_payload = {
         "type": "fleet_update",
         "timestamp": now,
+        "ambulance_connected": ws_mgr.ambulance_connected,
         "ambulance": amb_payload,
         "active_journey": active_journey_data,
         "vehicles": {
@@ -97,10 +106,15 @@ async def dispatch_alerts_and_fleet(corridor=None) -> None:
                 "id": v.vehicle_id,
                 "lat": v.lat,
                 "lng": v.lng,
-                "speed_kmh": v.speed_kmh or 0.0,
-                "heading_deg": v.heading_deg or 0.0,
+                "speed_kmh": v.speed_kmh,
+                "heading_deg": v.heading_deg,
+                "ts": v.ts,
+                "received_at": v.received_at,
+                "is_stale": v.is_stale(max_age_seconds=20.0),
+                "simulated": v.simulated,
                 "lane": _parse_lane(v.lane),
                 "lane_label": str(v.lane).upper() if v.lane else "UNKNOWN",
+                "lane_confidence": v.lane_confidence,
             }
             for v in vehicles
         },
@@ -108,9 +122,29 @@ async def dispatch_alerts_and_fleet(corridor=None) -> None:
     }
     await ws_mgr.broadcast(fleet_payload)
 
-    if amb is None or not vehicles:
+    if not vehicles:
         return
 
+    # If ambulance is missing or stale, send safety clear to all vehicles
+    if amb is None or amb_stale:
+        reason = "No active ambulance telemetry" if amb is None else "Ambulance telemetry is stale (>20s) — alert suppressed"
+        for v in vehicles:
+            await ws_mgr.send_to_vehicle(
+                v.vehicle_id,
+                {
+                    "type": "emergency_clear",
+                    "to_id": v.vehicle_id,
+                    "emergency_state": False,
+                    "message": reason,
+                    "ambulance_lane": None,
+                    "ambulance_lane_label": None,
+                    "vehicle_lane": str(v.lane).upper() if v.lane else "UNKNOWN",
+                    "lane_conflict": "NONE",
+                    "distance": None,
+                    "timestamp": now,
+                },
+            )
+        return
 
     # 2. Evaluate matches via matching engine
     engine = get_matching_engine()
@@ -123,26 +157,30 @@ async def dispatch_alerts_and_fleet(corridor=None) -> None:
 
         if amb.emergency and match.should_alert:
             eta = match.time_to_encounter_s
-            if eta is None or eta <= 0:
-                speed_ms = max(2.0, (amb.speed_kmh or 50.0) / 3.6)
-                eta = round(match.distance_m / speed_ms, 1)
-
             if match.lane_conflict == "DIRECT_BLOCKING":
                 msg_code = "AMBULANCE_APPROACHING_DIRECT_LANE_CONFLICT"
-                human_msg = f"CRITICAL: Emergency vehicle approaching in your lane ({match.ambulance_lane})! Safely clear the lane."
+                human_msg = (
+                    f"CRITICAL: Emergency vehicle approaching in your lane ({match.ambulance_lane})! "
+                    "Safely clear the lane."
+                )
             else:
                 msg_code = "AMBULANCE_APPROACHING_LANE_UNKNOWN"
-                human_msg = f"CAUTION: Emergency vehicle approaching in corridor at {match.distance_m:.0f}m. Lane unconfirmed - stay alert."
+                human_msg = (
+                    f"CAUTION: Emergency vehicle approaching in corridor at {match.distance_m:.0f}m. "
+                    "Lane unconfirmed - stay alert."
+                )
 
             alert_payload = {
                 "type": "emergency_alert",
                 "to_id": match.vehicle_id,
                 "ambulance_id": amb.ambulance_id or "AMB01",
                 "ambulance_lat": amb.lat,
-                "ambulance_lon": amb.lng,
+                "ambulance_lng": amb.lng,
+                "ambulance_lon": amb.lng,  # backward compatibility
                 "distance": match.distance_m,
-                "eta": int(eta),
+                "eta": int(eta) if eta is not None else None,
                 "emergency_state": True,
+                "simulated": amb.simulated or v_state.simulated,
                 "message_code": msg_code,
                 "human_message": human_msg,
                 "ambulance_lane": amb_lane_num,
@@ -161,7 +199,6 @@ async def dispatch_alerts_and_fleet(corridor=None) -> None:
                 match.lane_conflict,
             )
         else:
-            # Send clearance or adjacent lane status update
             clear_payload = {
                 "type": "emergency_clear",
                 "to_id": match.vehicle_id,

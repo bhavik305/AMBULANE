@@ -77,9 +77,15 @@ class WebSocketService {
         },
       );
 
-      _isConnected = true;
-      _reconnectAttempts = 0;
-      _statusController.add(true);
+      // Wait for real handshake before reporting connected
+      try {
+        await _channel!.ready;
+        _isConnected = true;
+        _reconnectAttempts = 0;
+        _statusController.add(true);
+      } catch (_) {
+        _handleDisconnect();
+      }
     } catch (e) {
       _handleDisconnect();
     }
@@ -135,24 +141,27 @@ class WebSocketService {
     required String vehicleId,
     required double lat,
     required double lng,
-    required double speedKmh,
-    required double heading,
-    required int lane,
+    double? speedKmh,
+    double? heading,
+    int? lane,
+    double? laneConfidence,
+    bool simulated = false,
   }) {
     if (!_isConnected || _channel == null) return;
 
     try {
-      final payload = jsonEncode({
+      final map = <String, dynamic>{
         'vehicle_id': vehicleId,
         'lat': lat,
         'lng': lng,
-        'speed_kmh': speedKmh,
-        'heading_deg': heading,
-        'lane': lane.toString(),
-        'lane_confidence': 0.95,
+        'simulated': simulated,
         'ts': DateTime.now().millisecondsSinceEpoch / 1000.0,
-      });
-      _channel!.sink.add(payload);
+      };
+      if (speedKmh != null) map['speed_kmh'] = speedKmh;
+      if (heading != null) map['heading_deg'] = heading;
+      if (lane != null) map['lane'] = lane.toString();
+      if (laneConfidence != null) map['lane_confidence'] = laneConfidence;
+      _channel!.sink.add(jsonEncode(map));
     } catch (_) {}
   }
 

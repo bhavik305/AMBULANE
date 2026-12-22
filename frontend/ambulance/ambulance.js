@@ -66,7 +66,6 @@ function initAmbulanceMap() {
     const primaryTileUrl = `${origin}/api/map/tiles/{z}/{x}/{y}.png`;
     const tileLayer = L.tileLayer(primaryTileUrl, {
       maxZoom: 19,
-      crossOrigin: true,
       referrerPolicy: "strict-origin-when-cross-origin",
       attribution: "&copy; <a href='https://www.openstreetmap.org/copyright' target='_blank'>OpenStreetMap</a> contributors"
     }).addTo(leafletMap);
@@ -148,13 +147,20 @@ function sendTelemetry(pos) {
   const speedKmh = (pos.coords.speed == null) ? 0 : (pos.coords.speed * 3.6);
   const heading = (pos.coords.heading == null) ? 0 : pos.coords.heading;
   const payload = {
+    type: "ambulance_telemetry",
+    vehicle_id: "AMB01",
+    latitude: pos.coords.latitude,
+    longitude: pos.coords.longitude,
     lat: pos.coords.latitude,
     lng: pos.coords.longitude,
     speed_kmh: speedKmh,
     heading_deg: heading,
+    emergency_active: emergencyOn,
     emergency: emergencyOn,
+    timestamp: Date.now() / 1000,
     ts: Date.now() / 1000,
-    source: "phone"
+    source: "phone",
+    simulated: isSimulatedPos
   };
   try {
     ws.send(JSON.stringify(payload));
@@ -166,67 +172,37 @@ function sendTelemetry(pos) {
 }
 
 let simulatedTimer = null;
+let reconnectTimer = null;
+let shouldReconnect = false;
+let isSimulatedPos = false;
 
 function startGps() {
+  shouldReconnect = true;
   $("startBtn").disabled = true;
   $("stopBtn").disabled = false;
-  setGps("GPS: WAITING");
+  setGps("GPS: SEARCHING");
 
-  // Check for secure context on mobile
   const isSecure = window.isSecureContext !== false;
-
   if (!navigator.geolocation || !isSecure) {
-    const reason = !isSecure ? "Insecure HTTP context (LAN)" : "Geolocation unsupported";
-    console.warn(`Geolocation unavailable: ${reason}. Activating fallback simulated telemetry.`);
-    setGps(`GPS: SIMULATED (${reason})`);
-    show(`${reason} — Using Corridor Demo Telemetry`, "error");
-
-    let simLat = DEFAULT_LAT;
-    let simLng = DEFAULT_LNG;
-    let step = 0;
-
-    simulatedTimer = setInterval(() => {
-      step++;
-      simLat += 0.00008 * Math.cos(step * 0.1);
-      simLng += 0.00008 * Math.sin(step * 0.1);
-      const fakePos = {
-        coords: {
-          latitude: simLat,
-          longitude: simLng,
-          accuracy: 5.0,
-          speed: 11.5, // ~41 km/h
-          heading: (step * 5) % 360,
-        }
-      };
-      updateUI(fakePos);
-    }, sendIntervalMs);
-
+    const reason = !isSecure ? "Insecure HTTP LAN blocks GPS (use HTTPS or localhost)" : "Geolocation unsupported";
+    console.warn(`Geolocation unavailable: ${reason}. NOT sending fabricated coordinates as live GPS.`);
+    setGps(`GPS: UNAVAILABLE (${reason})`);
+    show(`${reason} — Live GPS blocked`, "error");
+    isSimulatedPos = true;
     connectWs();
     return;
   }
 
+  isSimulatedPos = false;
   watchId = navigator.geolocation.watchPosition(
     (pos) => {
-      setGps("GPS: AVAILABLE");
+      setGps("GPS: READY");
       updateUI(pos);
     },
     (err) => {
       let msg = "GPS error";
       if (err.code === 1) {
         msg = "Permission denied / Insecure origin";
-        console.warn("Geolocation permission denied; activating demo coordinates.");
-        // Fallback to simulated coordinates so LAN testing does not halt
-        if (!simulatedTimer) {
-          updateUI({
-            coords: {
-              latitude: DEFAULT_LAT,
-              longitude: DEFAULT_LNG,
-              accuracy: 10,
-              speed: 10,
-              heading: 90
-            }
-          });
-        }
       } else if (err.code === 2) {
         msg = "Position unavailable";
       } else if (err.code === 3) {
@@ -242,6 +218,8 @@ function startGps() {
 }
 
 function stopGps() {
+  shouldReconnect = false;
+  clearTimeout(reconnectTimer);
   if (watchId !== null) {
     navigator.geolocation.clearWatch(watchId);
     watchId = null;
@@ -263,7 +241,7 @@ function stopGps() {
 }
 
 function connectWs() {
-  if (ws && ws.readyState === WebSocket.OPEN) return;
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   setConn(false, "CONNECTING...");
   try {
     ws = new WebSocket(wsUrl);
@@ -273,6 +251,10 @@ function connectWs() {
     };
     ws.onclose = () => {
       setConn(false, "DISCONNECTED");
+      if (shouldReconnect) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connectWs, 3000);
+      }
     };
     ws.onerror = () => {
       setConn(false, "ERROR");
@@ -282,6 +264,7 @@ function connectWs() {
       try {
         const data = JSON.parse(ev.data);
         if (data.type === "ack") show("Backend accepted telemetry");
+        else if (data.type === "error") show("Telemetry rejected: " + (data.message || ""), "error");
       } catch (e) {}
     };
   } catch (e) {

@@ -225,9 +225,10 @@ async def load_deterministic_scenario(scenario_id: str) -> Dict[str, Any]:
             emergency=True,
             ts=stale_ts,
             received_at=stale_ts,
+            simulated=True,
         )
         ws_mgr.set_ambulance_state(amb)
-        await junc_svc.evaluate_eta_and_trigger(amb)
+        await dispatch_alerts_and_fleet()
         junc_state = junc_svc.get_state("JUNC_01")
 
         return {

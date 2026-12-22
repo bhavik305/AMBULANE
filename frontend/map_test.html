@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <title>EVAS — Standalone Map & Routing Diagnostics</title>
+  <link rel="stylesheet" href="/frontend/vendor/leaflet.css" />
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #09090B; color: #FAFAFA; }
+    header { padding: 12px 18px; border-bottom: 1px solid #27272A; display: flex; justify-content: space-between; align-items: center; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 18px; background: #18181B; border-bottom: 1px solid #27272A; }
+    button { background: #27272A; color: #FAFAFA; border: 1px solid #3F3F46; border-radius: 8px; padding: 8px 12px; cursor: pointer; font-weight: 600; }
+    button:hover { background: #3F3F46; }
+    button.primary { background: #2563EB; border-color: #3B82F6; }
+    #standaloneMap { width: 100%; height: 60vh; min-height: 420px; background: #121214; }
+    .diag { padding: 14px 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; font-size: 13px; }
+    .card { background: #18181B; border: 1px solid #27272A; border-radius: 10px; padding: 10px 12px; }
+    .lbl { color: #A1A1AA; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .val { font-weight: 700; margin-top: 4px; word-break: break-all; }
+    .ok { color: #4ADE80; } .warn { color: #FBBF24; } .err { color: #F87171; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>EVAS Standalone Map Test</strong> <span style="color:#A1A1AA;font-size:12px;">OpenStreetMap + Backend Proxy + OSRM</span></div>
+    <a href="/frontend/index.html" style="color:#38BDF8;font-size:13px;text-decoration:none;">← Back to EVAS Dashboard</a>
+  </header>
+
+  <div class="controls">
+    <button class="primary" id="btnProbe">Probe Upstream Tiles</button>
+    <button id="btnCenterBlr">Center MG Road (Bangalore)</button>
+    <button id="btnCenterKtm">Center Kottayam</button>
+    <button id="btnTestRoute">Test OSRM Route</button>
+    <button id="btnSwitchDirect">Use Direct OSM</button>
+    <button id="btnSwitchProxy">Use Backend Proxy</button>
+  </div>
+
+  <div id="standaloneMap"></div>
+
+  <div class="diag">
+    <div class="card"><div class="lbl">Tile Server Status</div><div class="val" id="dTileStatus">CONNECTING</div></div>
+    <div class="card"><div class="lbl">Tiles Loaded / Errors</div><div class="val" id="dTileCounts">0 / 0</div></div>
+    <div class="card"><div class="lbl">Last Successful Tile</div><div class="val" id="dLastTile">—</div></div>
+    <div class="card"><div class="lbl">Active Tile URL</div><div class="val" id="dTileUrl">—</div></div>
+    <div class="card"><div class="lbl">Routing Service Status</div><div class="val" id="dRouteStatus">READY</div></div>
+    <div class="card"><div class="lbl">Last Error / Probe</div><div class="val" id="dLastErr">—</div></div>
+  </div>
+
+  <script src="/frontend/vendor/leaflet.js"></script>
+  <script src="/frontend/js/map_engine.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const engine = new EvasMapEngine('standaloneMap', {
+      center: [12.9716, 77.5946],
+      zoom: 15,
+      onDiagnostics: (d) => {
+        $('dTileStatus').textContent = d.tileServerStatus;
+        $('dTileStatus').className = 'val ' + (d.tileServerStatus.startsWith('ONLINE') ? 'ok' : (d.tileServerStatus === 'OFFLINE' ? 'err' : 'warn'));
+        $('dTileCounts').textContent = `${d.tilesLoaded} / ${d.tileErrors}`;
+        $('dLastTile').textContent = d.lastTileOkTs ? new Date(d.lastTileOkTs).toLocaleTimeString() : '—';
+        $('dTileUrl').textContent = d.activeTileUrl;
+        $('dRouteStatus').textContent = d.routingStatus + (d.lastRouteDistanceM ? ` (${(d.lastRouteDistanceM/1000).toFixed(2)} km)` : '');
+        $('dLastErr').textContent = d.lastRouteError || d.lastTileError || 'None';
+      }
+    });
+    const map = engine.init();
+    let routeLine = null;
+
+    $('btnCenterBlr').onclick = () => map && map.setView([12.9716, 77.5946], 15);
+    $('btnCenterKtm').onclick = () => map && map.setView([9.4580, 76.4407], 15);
+    $('btnSwitchDirect').onclick = () => engine.setTileUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+    $('btnSwitchProxy').onclick = () => engine.setTileUrl(`${window.location.origin}/api/map/tiles/{z}/{x}/{y}.png`);
+
+    $('btnProbe').onclick = async () => {
+      $('dLastErr').textContent = 'Probing...';
+      try {
+        const res = await fetch('/api/map/probe');
+        const data = await res.json();
+        $('dLastErr').textContent = JSON.stringify(data);
+      } catch (e) {
+        $('dLastErr').textContent = 'Probe error: ' + e.message;
+      }
+    };
+
+    $('btnTestRoute').onclick = async () => {
+      const data = await engine.fetchOsrmRoute(12.9716, 77.5946, 12.9784, 77.6408);
+      if (data && data.points) {
+        const latlngs = data.points.map(p => [p.lat, p.lng]);
+        if (routeLine) map.removeLayer(routeLine);
+        routeLine = L.polyline(latlngs, { color: '#38BDF8', weight: 5 }).addTo(map);
+        map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
+      }
+    };
+  </script>
+</body>
+</html>
+

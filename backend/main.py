@@ -37,10 +37,20 @@ from __future__ import annotations
 
 import logging
 import os
+import pathlib
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+# Load local .env if python-dotenv is installed (never commit real secrets)
+try:
+    from dotenv import load_dotenv
+    load_dotenv(pathlib.Path(__file__).resolve().parent / ".env")
+except ImportError:
+    pass
 
 # ---------------------------------------------------------------------------
 # Configuration (environment variables)
@@ -48,6 +58,9 @@ from fastapi.middleware.cors import CORSMiddleware
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8000"))
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "info").upper()
+_raw_cors = os.environ.get("CORS_ORIGINS", "*").strip()
+CORS_ORIGINS = [o.strip() for o in _raw_cors.split(",") if o.strip()] or ["*"]
+CORS_ALLOW_CREDENTIALS = "*" not in CORS_ORIGINS
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -116,15 +129,26 @@ app = FastAPI(
 # call the REST endpoints (e.g. GET /status) and upload camera frames.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=CORS_ALLOW_CREDENTIALS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def disable_app_asset_cache(request: Request, call_next):
+    """Ensure browsers always pick up updated frontend HTML/JS/CSS without stale cache traps."""
+    response = await call_next(request)
+    path = request.url.path.lower()
+    if path.startswith("/frontend/") and path.endswith((".html", ".js", ".css")) and "/vendor/" not in path:
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
 # ---------------------------------------------------------------------------
 # Routers
 # ---------------------------------------------------------------------------
+from api.health import router as health_router
 from api.ambulance import router as ambulance_router
 from api.vehicle import router as vehicle_router
 from api.camera import router as camera_router
@@ -132,8 +156,10 @@ from api.junction import router as junction_router
 from api.device import router as device_router
 from api.demo import router as demo_router
 from api.journey import router as journey_router
+from api.routing import router as routing_router
 from api.map import router as map_router
 
+app.include_router(health_router)
 app.include_router(ambulance_router)
 app.include_router(vehicle_router)
 app.include_router(camera_router)
@@ -141,15 +167,12 @@ app.include_router(junction_router)
 app.include_router(device_router)
 app.include_router(demo_router)
 app.include_router(journey_router)
+app.include_router(routing_router)
 app.include_router(map_router)
 
 # ---------------------------------------------------------------------------
 # Static Files & Frontend Web UI
 # ---------------------------------------------------------------------------
-import pathlib
-from fastapi.responses import RedirectResponse
-from fastapi.staticfiles import StaticFiles
-
 _frontend_dir = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 if _frontend_dir.exists():
     app.mount("/frontend", StaticFiles(directory=str(_frontend_dir), html=True), name="frontend")
@@ -159,46 +182,14 @@ async def ambulance_ui_redirect():
     return RedirectResponse(url="/frontend/ambulance/index.html")
 
 
+@app.get("/map-test", include_in_schema=False)
+async def map_test_ui_redirect():
+    return RedirectResponse(url="/frontend/map_test.html")
+
+
 # ---------------------------------------------------------------------------
-# REST endpoints
+# UI Redirects (Canonical /health, /status, /api/* live in api/health.py)
 # ---------------------------------------------------------------------------
-@app.get("/status", tags=["status"])
-async def status():
-    """Return a snapshot of the current backend state.
-
-    Does NOT expose sensitive information (no secrets, no credentials).
-    """
-    from websocket_manager import get_ws_manager
-    import time
-
-    ws = get_ws_manager()
-
-    ambulance_state = None
-    if ws.ambulance_state is not None:
-        ambulance_state = ws.ambulance_state.model_dump()
-
-    connected_vehicles = sorted(ws.connected_vehicles())
-    vehicle_states = {
-        vid: state.model_dump()
-        for vid, state in ws.all_vehicle_states().items()
-    }
-
-    return {
-        "status": "online",
-        "version": app.version,
-        "ambulance_connected": ws.ambulance_connected,
-        "ambulance_state": ambulance_state,
-        "connected_vehicles": connected_vehicles,
-        "vehicle_states": vehicle_states,
-        "vehicle_count": len(connected_vehicles),
-        "timestamp": time.time(),
-    }
-
-
-@app.get("/health", tags=["status"])
-async def health():
-    """Simple liveness probe."""
-    return {"status": "ok"}
 
 
 @app.get("/app", include_in_schema=False)

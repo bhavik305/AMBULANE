@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, status
 from device_service import get_device_service
 from models import (
     AmbulanceConfigRequest,
+    DevicePublicView,
     DeviceRegisterRequest,
     DeviceRegistration,
 )
@@ -27,18 +28,18 @@ async def register_device(req: DeviceRegisterRequest) -> DeviceRegistration:
     return dev_svc.register_device(req)
 
 
-@router.get("/api/device/list", response_model=List[DeviceRegistration])
-async def list_devices() -> List[DeviceRegistration]:
-    """Retrieve all registered vehicles and emergency devices."""
+@router.get("/api/device/list", response_model=List[DevicePublicView])
+async def list_devices() -> List[DevicePublicView]:
+    """Retrieve all registered vehicles and emergency devices (tokens redacted)."""
     dev_svc = get_device_service()
-    return dev_svc.list_devices()
+    return dev_svc.list_public_devices()
 
 
-@router.get("/api/device/{device_id}", response_model=DeviceRegistration)
-async def get_device(device_id: str) -> DeviceRegistration:
-    """Lookup a registered device by unique ID."""
+@router.get("/api/device/{device_id}", response_model=DevicePublicView)
+async def get_device(device_id: str) -> DevicePublicView:
+    """Lookup a registered device by unique ID (token redacted)."""
     dev_svc = get_device_service()
-    dev = dev_svc.get_device(device_id)
+    dev = dev_svc.get_public_device(device_id)
     if dev is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

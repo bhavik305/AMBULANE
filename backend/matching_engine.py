@@ -143,14 +143,36 @@ class DefaultMatchingEngine(MatchingEngine):
             logger.warning("Ambulance coordinates invalid or unset: (%.4f, %.4f)", ambulance.lat, ambulance.lng)
             return []
 
-        # Determine ambulance fixed designated lane
-        target_amb_lane = (ambulance_lane or "CENTER").upper()
-        try:
-            from device_service import get_device_service
-            amb_cfg = get_device_service().get_ambulance_config(ambulance.ambulance_id or "AMB01")
-            target_amb_lane = amb_cfg.get("configured_lane", "CENTER").upper()
-        except Exception:
-            pass
+        # Respect caller-supplied ambulance_lane; fall back to device_service only if omitted
+        if ambulance_lane is not None:
+            target_amb_lane = ambulance_lane.strip().upper() or "CENTER"
+        else:
+            target_amb_lane = "CENTER"
+            try:
+                from device_service import get_device_service
+                amb_cfg = get_device_service().get_ambulance_config(ambulance.ambulance_id or "AMB01")
+                if amb_cfg.get("configured_lane"):
+                    target_amb_lane = str(amb_cfg["configured_lane"]).upper()
+            except Exception:
+                pass
+
+        # 0b. Ambulance freshness safety check
+        if ambulance.is_stale(max_age_seconds=self.config.max_age_seconds):
+            for v in vehicle_states:
+                results.append(
+                    MatchResult(
+                        vehicle_id=v.vehicle_id,
+                        in_corridor=False,
+                        distance_m=haversine_distance_m(ambulance.lat, ambulance.lng, v.lat, v.lng),
+                        data_fresh=False,
+                        relevance_reason="Ambulance telemetry is stale — alert suppressed for safety",
+                        vehicle_lane=str(v.lane).upper() if v.lane else "UNKNOWN",
+                        ambulance_lane=target_amb_lane,
+                        lane_conflict="NONE",
+                        should_alert=False,
+                    )
+                )
+            return results
 
         if not ambulance.emergency:
             # Ambulance is not in emergency mode; no vehicles need clearance
@@ -213,8 +235,8 @@ class DefaultMatchingEngine(MatchingEngine):
             else:
                 veh_lane = "UNKNOWN"
 
-            # Check camera detection confidence: if too low (<0.50), treat as UNKNOWN
-            if v.lane_confidence is not None and v.lane_confidence < 0.50:
+            # Check camera detection confidence: if too low (<0.40), treat as UNKNOWN
+            if v.lane_confidence is not None and v.lane_confidence < 0.40:
                 veh_lane = "UNKNOWN"
 
             if not is_fresh:
@@ -253,18 +275,20 @@ class DefaultMatchingEngine(MatchingEngine):
                 continue
 
             # 3. Ahead vs Behind determination
-            bearing_to_veh = bearing_deg(ambulance.lat, ambulance.lng, v.lat, v.lng)
             is_ahead = True
-            if amb_has_heading:
+            if dist_m < 1.0:
+                is_ahead = True
+            elif amb_has_heading:
+                bearing_to_veh = bearing_deg(ambulance.lat, ambulance.lng, v.lat, v.lng)
                 angle_offset = self._angle_diff_deg(ambulance.heading_deg, bearing_to_veh)
                 is_ahead = angle_offset <= self.config.max_bearing_divergence_deg
 
-            # 4. Corridor containment
+            # 4. Corridor containment (must be inside corridor AND ahead)
             in_corridor = False
             corridor_dist_m = 0.0
             if corridor is not None and corridor.route and corridor.route.points:
                 corridor_dist_m = self._route_engine.distance_to_corridor_m(v.lat, v.lng, corridor)
-                in_corridor = (corridor_dist_m <= corridor.width_m)
+                in_corridor = is_ahead and (corridor_dist_m <= corridor.width_m)
             else:
                 in_corridor = is_ahead and (dist_m <= self.config.max_search_radius_m)
                 corridor_dist_m = dist_m
@@ -280,10 +304,15 @@ class DefaultMatchingEngine(MatchingEngine):
                 h_diff = self._angle_diff_deg(ambulance.heading_deg, v.heading_deg)
                 heading_aligned = (h_diff <= 60.0)
 
-            # 6. Time to encounter
+            # 6. Time to encounter using closing speed when vehicle speed is known
             time_to_encounter_s = None
             if amb_speed_ms > 1.0 and is_ahead:
-                time_to_encounter_s = round(dist_m / amb_speed_ms, 1)
+                if heading_aligned is True and v.speed_kmh is not None:
+                    closing_ms = amb_speed_ms - (v.speed_kmh / 3.6)
+                    if closing_ms > 0.5:
+                        time_to_encounter_s = round(dist_m / closing_ms, 1)
+                else:
+                    time_to_encounter_s = round(dist_m / amb_speed_ms, 1)
 
             # 7. Lane-Aware Conflict Evaluation (PHASE 5)
             should_alert = False

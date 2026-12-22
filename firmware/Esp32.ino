@@ -53,15 +53,17 @@
 #define PIN_STATUS_LED      2       // Status / Fix indicator LED
 
 // ---------------------------------------------------------------------------
-// Network & Server Configuration
-// (Update with your Wi-Fi credentials and backend server address)
+// Network & Server Configuration (override in local config.h — NEVER commit secrets!)
 // ---------------------------------------------------------------------------
-const char* WIFI_SSID     = "YOUR_WIFI_SSID";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
-
-const char* BACKEND_HOST = "192.168.1.100";  // IP address of computer running FastAPI
-const int   BACKEND_PORT = 8000;
-const char* WS_PATH      = "/ws/ambulance";
+#if __has_include("config.h")
+  #include "config.h"
+#else
+  const char* WIFI_SSID     = "YOUR_WIFI_SSID";
+  const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+  const char* BACKEND_HOST  = "192.168.1.100";  // IPv4 address of computer running FastAPI
+  const int   BACKEND_PORT  = 8000;
+  const char* WS_PATH       = "/ws/ambulance";
+#endif
 
 // ---------------------------------------------------------------------------
 // Transmission Timing & Fix Thresholds
@@ -82,10 +84,13 @@ bool isWsConnected = false;
 // ---------------------------------------------------------------------------
 // Helper: Convert TinyGPSPlus GPS Date & Time to Unix Epoch Timestamp (seconds)
 // ---------------------------------------------------------------------------
+// Return 0.0 when GPS date/time is invalid or stale (do NOT send uptime seconds as Unix epoch!)
 double getUnixTimestamp(TinyGPSPlus &gpsInstance) {
-  if (!gpsInstance.date.isValid() || !gpsInstance.time.isValid()) {
-    // If GPS time is not yet resolved, return fallback local device time
-    return (double)millis() / 1000.0;
+  if (!gpsInstance.date.isValid() || !gpsInstance.time.isValid() || gpsInstance.date.year() < 2024) {
+    return 0.0;
+  }
+  if (gpsInstance.date.age() > MAX_GPS_AGE_MS || gpsInstance.time.age() > MAX_GPS_AGE_MS) {
+    return 0.0;
   }
 
   struct tm t;
@@ -118,7 +123,7 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
       break;
 
     case WStype_TEXT:
-      Serial.printf("[WS] Server ACK / Message received: %s\n", payload);
+      Serial.printf("[WS] Server message (%u bytes): %.*s\n", (unsigned)length, (int)length, (const char*)payload);
       break;
 
     case WStype_ERROR:
@@ -183,6 +188,7 @@ void setup() {
   webSocket.begin(BACKEND_HOST, BACKEND_PORT, WS_PATH);
   webSocket.onEvent(webSocketEvent);
   webSocket.setReconnectInterval(3000);
+  webSocket.enableHeartbeat(10000, 3000, 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -190,9 +196,9 @@ void setup() {
 // ---------------------------------------------------------------------------
 void sendTelemetryIfValid() {
   // RULE 1: Ensure GPS has a valid location fix and age is fresh
-  if (!gps.location.isValid()) {
+  if (!gps.location.isValid() || (gps.satellites.isValid() && gps.satellites.value() < 3)) {
     digitalWrite(PIN_STATUS_LED, LOW);
-    Serial.println("[GPS] Waiting for 3D fix (satellites acquiring)...");
+    Serial.println("[GPS] Searching for valid fix (need >= 3 satellites)...");
     return;
   }
 
@@ -203,18 +209,37 @@ void sendTelemetryIfValid() {
     return;
   }
 
-  // Visual LED indicator: ON when valid fix is available
+  double timestamp = getUnixTimestamp(gps);
+  if (timestamp <= 0.0) {
+    digitalWrite(PIN_STATUS_LED, LOW);
+    Serial.println("[GPS] Waiting for valid UTC date/time lock...");
+    return;
+  }
+
+  // Visual LED indicator: ON when valid fix + time is available
   digitalWrite(PIN_STATUS_LED, HIGH);
 
-  // RULE 2: Read emergency switch state (active LOW with pull-up)
-  bool emergencyState = (digitalRead(PIN_EMERGENCY_SW) == LOW);
+  // RULE 2: Simple debounced read of emergency switch (active LOW with pull-up)
+  static bool debouncedEmergency = false;
+  static int stableCount = 0;
+  bool rawEmergency = (digitalRead(PIN_EMERGENCY_SW) == LOW);
+  if (rawEmergency != debouncedEmergency) {
+    stableCount++;
+    if (stableCount >= 2) {
+      debouncedEmergency = rawEmergency;
+      stableCount = 0;
+    }
+  } else {
+    stableCount = 0;
+  }
+  bool emergencyState = debouncedEmergency;
 
-  // Extract coordinates, speed, and course
+  // Extract coordinates, speed, and clamped heading [0.0, 360.0)
   double lat = gps.location.lat();
   double lng = gps.location.lng();
-  double speedKmh = gps.speed.isValid() ? gps.speed.kmph() : 0.0;
-  double headingDeg = gps.course.isValid() ? gps.course.deg() : 0.0;
-  double timestamp = getUnixTimestamp(gps);
+  double speedKmh = (gps.speed.isValid() && gps.speed.age() <= MAX_GPS_AGE_MS) ? max(0.0, gps.speed.kmph()) : 0.0;
+  double headingDeg = (gps.course.isValid() && gps.course.age() <= MAX_GPS_AGE_MS) ? fmod(gps.course.deg(), 360.0) : 0.0;
+  if (headingDeg < 0.0) headingDeg += 360.0;
 
   // Build JSON telemetry matching models.AmbulanceTelemetry exactly
   StaticJsonDocument<256> doc;

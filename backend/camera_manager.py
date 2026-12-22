@@ -346,6 +346,11 @@ class VehicleCameraManager:
             else None
         )
 
+        model_loaded = bool(self.latest_result.get("model_loaded", False)) if self.latest_result else False
+        device = self.latest_result.get("device", "cpu") if self.latest_result else "cpu"
+        data_source = self.latest_result.get("data_source", "UNKNOWN") if self.latest_result else "UNKNOWN"
+        failure_reason = self.latest_result.get("failure_reason") if self.latest_result else None
+
         return {
             "vehicle_id": self.vehicle_id,
             "camera_enabled": self.camera_enabled,
@@ -366,7 +371,11 @@ class VehicleCameraManager:
             "lane": latest_lane,
             "lane_confidence": confidence,
             "lateral_offset_m": offset_m,
+            "model_loaded": model_loaded,
             "model_type": model_type,
+            "device": device,
+            "data_source": data_source,
+            "failure_reason": failure_reason,
             "inference_latency_ms": latency,
             "lighting_condition": light,
             "path_geometry": geom,

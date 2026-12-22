@@ -71,9 +71,24 @@ async def _handle_telemetry(websocket: WebSocket, raw: Any) -> None:
     # --- 2. Store state --------------------------------------------------
     import time
 
+    is_simulated = bool(raw.get("simulated", False)) if isinstance(raw, dict) else False
+    prev = ws_manager.ambulance_state
+    # Drop duplicate or out-of-order frames (allow if previous was simulated/cleared or timestamp advances)
+    if (
+        prev is not None
+        and prev.simulated == is_simulated
+        and telemetry.ts > 0
+        and prev.ts > 0
+        and telemetry.ts < prev.ts
+    ):
+        logger.debug("Ignored out-of-order ambulance telemetry: ts=%.3f < prev=%.3f", telemetry.ts, prev.ts)
+        await websocket.send_json({"type": "ignored", "reason": "out_of_order_timestamp", "ts": telemetry.ts})
+        return
+
     state = AmbulanceState(
         **telemetry.model_dump(),
         received_at=time.time(),
+        simulated=is_simulated,
     )
     ws_manager.set_ambulance_state(state)
 

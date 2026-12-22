@@ -86,10 +86,13 @@ async def calculate_route(
     dest_lat: float = Query(..., ge=-90.0, le=90.0),
     dest_lng: float = Query(..., ge=-180.0, le=180.0),
 ) -> Dict[str, Any]:
-    """Calculate driving route between origin and destination coordinates using OSRM."""
-    engine = OSRMRouteEngine(timeout_seconds=2.5)
+    """Calculate road-following driving route between origin and destination using OSRM."""
+    import asyncio
+
+    osrm_url = os.environ.get("OSRM_BASE_URL", "https://router.project-osrm.org")
+    engine = OSRMRouteEngine(base_url=osrm_url, timeout_seconds=3.5)
     try:
-        route = engine.get_route(origin_lat, origin_lng, dest_lat, dest_lng)
+        route = await asyncio.to_thread(engine.get_route, origin_lat, origin_lng, dest_lat, dest_lng)
         points = [{"lat": pt.lat, "lng": pt.lng} for pt in route.points]
         return {
             "status": "ok",
@@ -99,45 +102,12 @@ async def calculate_route(
             "points": points,
         }
     except RoutingError as exc:
-        logger.warning("OSRM online calculation failed: %s. Using interpolated corridor.", exc)
-        # Fallback to direct corridor points if routing service is unreachable
-        pts = [
-            {"lat": origin_lat, "lng": origin_lng},
-            {"lat": (origin_lat * 2 + dest_lat) / 3.0, "lng": (origin_lng * 2 + dest_lng) / 3.0},
-            {"lat": (origin_lat + dest_lat * 2) / 3.0, "lng": (origin_lng + dest_lng * 2) / 3.0},
-            {"lat": dest_lat, "lng": dest_lng},
-        ]
-        # Approximate distance
-        import math
-        dlat = math.radians(dest_lat - origin_lat)
-        dlng = math.radians(dest_lng - origin_lng)
-        a = (
-            math.sin(dlat / 2.0) ** 2
-            + math.cos(math.radians(origin_lat))
-            * math.cos(math.radians(dest_lat))
-            * math.sin(dlng / 2.0) ** 2
+        logger.warning("OSRM online routing failed: %s", exc)
+        # Honest error response — do NOT fabricate road-following routes!
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Road routing service unavailable: {exc}",
         )
-        c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-        dist_m = 6371000.0 * c
-        duration_s = max(30.0, dist_m / 11.1)  # ~40 km/h average speed
-        return {
-            "status": "fallback",
-            "source": "GEO_INTERPOLATION",
-            "distance_meters": round(dist_m, 1),
-            "duration_seconds": round(duration_s, 1),
-            "points": pts,
-        }
-
-        duration_s = (dist_m / 11.1)  # ~40 km/h avg speed
-
-        return {
-            "status": "fallback",
-            "source": "INTERPOLATED",
-            "message": f"Online routing service unavailable ({exc}); interpolated corridor provided",
-            "distance_meters": round(dist_m, 1),
-            "duration_seconds": round(duration_s, 1),
-            "points": pts,
-        }
 
 
 @router.get("/api/config")

@@ -161,10 +161,13 @@ class RoadService:
         speed_limit: Optional[int] = None
         if "maxspeed" in tags:
             try:
-                # E.g. "50", "60 km/h"
-                speed_str = tags["maxspeed"].split()[0]
-                speed_limit = int(speed_str)
-            except (ValueError, TypeError):
+                raw_speed = str(tags["maxspeed"]).strip().lower()
+                speed_num = float(raw_speed.split()[0])
+                if "mph" in raw_speed:
+                    speed_limit = int(round(speed_num * 1.60934))
+                else:
+                    speed_limit = int(round(speed_num))
+            except (ValueError, TypeError, IndexError):
                 speed_limit = None
 
         road_attr = RoadAttributes(
@@ -282,7 +285,12 @@ class RoadService:
                 lane_index = 1
                 lane_position = "CENTER"
             elif effective_dir_lanes == 2:
-                lane_index = 1 if camera_lane == "LEFT" else 2
+                if camera_lane == "LEFT":
+                    lane_index = 1
+                elif camera_lane == "RIGHT":
+                    lane_index = 2
+                else:
+                    lane_index = None  # CENTER is ambiguous on a 2-lane road
             elif effective_dir_lanes >= 3:
                 if camera_lane == "LEFT":
                     lane_index = 1

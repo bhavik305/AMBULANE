@@ -54,7 +54,7 @@ The firmware maintains an autonomous local state machine:
   "ambulance_id": "AMB01",
   "eta_s": 14.2,
   "expiry_ts": 1792685025.0,
-  "auth_token": "EVAS_ESP32_SECURE_TOKEN_2026"
+  "auth_token": "<JUNCTION_AUTH_KEY_FROM_ENV>"
 }
 ```
 

@@ -72,10 +72,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         const SizedBox(height: 2),
                         Text(
                           state.useBackend
-                              ? 'Receiving real-time telemetry'
-                              : 'Standalone demo engine',
+                              ? (state.isWsConnected
+                                  ? 'LIVE — WebSocket connected'
+                                  : 'DISCONNECTED — Reconnecting...')
+                              : 'SIMULATED — Standalone demo engine',
                           style: GoogleFonts.inter(
-                            color: AppColors.textMuted,
+                            color: state.useBackend
+                                ? (state.isWsConnected ? AppColors.safe : AppColors.emergency)
+                                : AppColors.warning,
                             fontSize: 11,
                           ),
                         ),

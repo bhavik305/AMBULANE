@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request, status
 from demo_fixtures import load_deterministic_scenario
 
 logger = logging.getLogger("backend.api.demo")
@@ -16,15 +16,21 @@ router = APIRouter(tags=["demo"])
 
 @router.post("/api/demo/scenario")
 async def trigger_demo_scenario(request: Request, scenario_id: str = "DIRECT_BLOCKING") -> Dict[str, Any]:
-    """Execute a documented, deterministic demonstration scenario without fabricated telemetry."""
+    """Execute a documented, deterministic demonstration scenario clearly marked SIMULATED."""
     target_id = scenario_id
     try:
         body = await request.json()
         if isinstance(body, dict) and "scenario_id" in body and body["scenario_id"]:
-            target_id = body["scenario_id"]
+            target_id = str(body["scenario_id"])
     except Exception:
         pass
-    return await load_deterministic_scenario(target_id)
+    result = await load_deterministic_scenario(target_id)
+    if result.get("status") == "error":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=result.get("message", f"Unknown scenario '{target_id}'"),
+        )
+    return result
 
 
 @router.get("/api/demo/scenarios")

@@ -572,90 +572,7 @@ input:checked + .slider-switch:before {
   color: var(--text-secondary);
 }
 
-/* Map Screen */
-.map-screen-wrapper {
-  position: relative;
-  border-radius: 16px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  height: calc(100vh - 180px);
-  min-height: 480px;
-  width: 100%;
-  display: flex !important;
-  flex-direction: column !important;
-}
-
-#tabMapSlot {
-  width: 100% !important;
-  height: 100% !important;
-  min-height: 480px !important;
-  flex: 1 1 auto !important;
-  position: relative !important;
-  display: block !important;
-}
-
-#vehicleMapSlot, #ambulanceMapSlot {
-  width: 100% !important;
-  height: 350px !important;
-  min-height: 350px !important;
-  position: relative !important;
-  display: block !important;
-}
-
-#mapSharedWrapper {
-  width: 100% !important;
-  height: 100% !important;
-  min-height: 100% !important;
-  position: relative !important;
-  display: block !important;
-}
-
-#map, #ambulance-map, .map-container {
-  width: 100% !important;
-  height: 100% !important;
-  min-height: 350px !important;
-  background: #121214 !important;
-  position: relative !important;
-  display: block !important;
-}
-
-@media (max-width: 768px) {
-  .map-screen-wrapper {
-    height: calc(100vh - 140px);
-    min-height: 380px;
-  }
-  #tabMapSlot {
-    min-height: 380px !important;
-  }
-  #vehicleMapSlot, #ambulanceMapSlot {
-    height: 45vh !important;
-    min-height: 320px !important;
-  }
-  #mapSharedWrapper, #map {
-    min-height: 320px !important;
-  }
-}
-
-.map-telemetry-banner {
-  position: absolute;
-  top: 14px;
-  left: 14px;
-  z-index: 1000;
-  background-color: rgba(24, 24, 27, 0.92);
-  color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  padding: 8px 14px;
-  font-size: 12px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(8px);
-  max-width: calc(100% - 150px);
-  pointer-events: none;
-}
+/* Map styles live in frontend/map.css */
 
 .status-indicator-dot {
   width: 8px;
@@ -1434,45 +1351,6 @@ input:checked + .slider-switch:before {
 .suggestion-sub {
   font-size: 10px;
   color: var(--text-muted);
-}
-
-/* Leaflet Dark Theme & Marker Styles */
-.leaflet-container {
-  width: 100% !important;
-  height: 100% !important;
-  min-height: 350px !important;
-  z-index: 1;
-  background-color: #121214 !important;
-  font-family: var(--font-family) !important;
-}
-
-.leaflet-control-attribution {
-  background: rgba(24, 24, 27, 0.88) !important;
-  color: var(--text-muted) !important;
-  font-size: 10px !important;
-  padding: 3px 8px !important;
-  border-radius: 4px;
-}
-
-.leaflet-control-attribution a {
-  color: var(--accent-cyan) !important;
-  text-decoration: none;
-}
-
-.leaflet-bar {
-  border: 1px solid var(--border-subtle) !important;
-  border-radius: 8px !important;
-  overflow: hidden;
-}
-
-.leaflet-bar a {
-  background-color: rgba(24, 24, 27, 0.9) !important;
-  color: var(--text-primary) !important;
-  border-bottom: 1px solid var(--border-subtle) !important;
-}
-
-.leaflet-bar a:hover {
-  background-color: var(--surface-elevated) !important;
 }
 
 .custom-leaflet-marker {

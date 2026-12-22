@@ -52,14 +52,18 @@ class DriverHudScreen extends StatelessWidget {
                 Container(
                   width: 6,
                   height: 6,
-                  decoration: const BoxDecoration(
-                    color: AppColors.safe,
+                  decoration: BoxDecoration(
+                    color: state.useBackend
+                        ? (state.isWsConnected ? AppColors.safe : AppColors.emergency)
+                        : AppColors.warning,
                     shape: BoxShape.circle,
                   ),
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  'V2V',
+                  state.useBackend
+                      ? (state.isWsConnected ? 'LIVE' : 'OFFLINE')
+                      : 'SIMULATED',
                   style: GoogleFonts.inter(
                     color: AppColors.textSecondary,
                     fontSize: 11,
@@ -128,7 +132,9 @@ class DriverHudScreen extends StatelessWidget {
                 Expanded(
                   child: TelemetryCard(
                     title: 'Speed',
-                    value: myVehicle?.speedKmh.toStringAsFixed(0) ?? '40',
+                    value: state.useBackend
+                        ? (state.liveSpeedKmh?.toStringAsFixed(0) ?? '—')
+                        : (myVehicle?.speedKmh.toStringAsFixed(0) ?? '—'),
                     unit: 'km/h',
                     icon: Icons.speed,
                     accentColor: AppColors.accent,
@@ -185,7 +191,9 @@ class DriverHudScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Path is Clear',
+                    (state.useBackend && !state.isWsConnected)
+                        ? 'Disconnected — Status Unknown'
+                        : (state.useBackend ? 'Path is Clear' : 'Path is Clear (SIMULATED)'),
                     style: GoogleFonts.inter(
                       color: AppColors.textPrimary,
                       fontSize: 15,

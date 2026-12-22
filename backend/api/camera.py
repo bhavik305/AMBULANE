@@ -37,7 +37,7 @@ import io
 import logging
 import re
 import time
-from typing import Optional, Any, Union
+from typing import Any, Dict, Optional, Union
 
 from fastapi import APIRouter, File, UploadFile, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -85,10 +85,38 @@ class LaneDetectionResult(BaseModel):
     )
     timestamp: float = Field(..., description="Unix timestamp when frame was processed")
     processing_time_ms: Optional[float] = Field(
-        default=None, description="Inference and processing latency in ms"
+        default=None, description="Total processing latency in ms"
+    )
+    inference_latency_ms: Optional[float] = Field(
+        default=None, description="Lane detector inference latency in ms"
     )
     detected_lanes_count: Optional[int] = Field(
         default=None, description="Number of detected lane boundaries from camera"
+    )
+    detected_boundaries: Optional[Dict[str, Any]] = Field(
+        default=None, description="Detected left/right boundary coordinates and segment counts"
+    )
+    lateral_offset_m: Optional[float] = Field(
+        default=None, description="Estimated lateral offset in meters from lane center"
+    )
+    lighting_condition: Optional[str] = Field(
+        default=None, description="Observed lighting condition"
+    )
+    model_loaded: bool = Field(
+        default=False, description="Whether PyTorch model weights are loaded"
+    )
+    model_type: str = Field(
+        default="classical_opencv_fallback",
+        description="Active authoritative detector type",
+    )
+    device: str = Field(
+        default="cpu", description="Active inference device (cpu/cuda)"
+    )
+    failure_reason: Optional[str] = Field(
+        default=None, description="Failure or UNKNOWN explanation when applicable"
+    )
+    ml_diagnostics: Optional[Dict[str, Any]] = Field(
+        default=None, description="Auxiliary PyTorch model diagnostic output (if loaded)"
     )
     total_lanes: Optional[int] = Field(
         default=None, description="Total road lanes from OpenStreetMap evidence"
@@ -100,8 +128,8 @@ class LaneDetectionResult(BaseModel):
         default=None, description="Matched road name from OpenStreetMap"
     )
     data_source: str = Field(
-        default="CAMERA_ONLY",
-        description="Data source: 'MAP_AND_CAMERA', 'CAMERA_ONLY', 'MAP_ONLY', or 'UNKNOWN'",
+        default="CLASSICAL_CV_FALLBACK",
+        description="Data source: 'MAP_AND_CAMERA', 'CAMERA_ONLY', 'MAP_ONLY', 'CLASSICAL_CV_FALLBACK', or 'UNKNOWN'",
     )
     map_lane_available: bool = Field(
         default=False, description="Whether OpenStreetMap provided explicit lane count"
@@ -181,7 +209,16 @@ def process_frame(
         lane_confidence=fused.get("confidence"),
         timestamp=ts,
         processing_time_ms=proc_ms,
+        inference_latency_ms=lane_info.get("latency_ms"),
         detected_lanes_count=lane_info.get("detected_lanes_count", 0),
+        detected_boundaries=lane_info.get("detected_boundaries"),
+        lateral_offset_m=lane_info.get("lateral_offset_m"),
+        lighting_condition=lane_info.get("lighting_condition"),
+        model_loaded=bool(lane_info.get("model_loaded", False)),
+        model_type=lane_info.get("model_type", "classical_opencv_fallback"),
+        device=lane_info.get("device", "cpu"),
+        failure_reason=lane_info.get("failure_reason"),
+        ml_diagnostics=lane_info.get("ml_diagnostics"),
         total_lanes=fused.get("total_lanes"),
         direction_lanes=fused.get("direction_lanes"),
         road_name=fused.get("road_name"),
@@ -196,6 +233,9 @@ def process_frame(
     if v_state is not None and res.lane is not None:
         v_state.lane = res.lane
         v_state.lane_confidence = res.lane_confidence
+        v_state.total_lanes = res.total_lanes
+        v_state.direction_lanes = res.direction_lanes
+        v_state.lane_source = res.data_source
         ws_mgr.set_vehicle_state(vehicle_id, v_state)
         logger.info(
             "Updated vehicle %s lane state to %s (conf=%.2f, source=%s, OSM lanes=%s)",
@@ -206,7 +246,7 @@ def process_frame(
             res.total_lanes,
         )
 
-    # Ingest into VehicleCameraManager for preview and telemetry status
+    # Ingest full diagnostics into VehicleCameraManager for preview and telemetry status
     from camera_manager import get_camera_manager
     cam_mgr = get_camera_manager(vehicle_id=vehicle_id)
     preview_bytes = None
@@ -215,11 +255,13 @@ def process_frame(
             preview_bytes = base64.b64decode(lane_info["overlay_frame_b64"])
         except Exception:
             pass
+    merged_dict = res.model_dump()
+    merged_dict["latency_ms"] = res.inference_latency_ms
     cam_mgr.ingest_uploaded_frame(
         frame_bytes=frame_bytes,
         vehicle_id=vehicle_id,
         timestamp=ts,
-        result_dict=res.model_dump(),
+        result_dict=merged_dict,
         annotated_jpeg_bytes=preview_bytes,
     )
 
@@ -235,19 +277,15 @@ async def upload_frame(
     heading_deg: Optional[float] = Query(default=None, ge=0.0, lt=360.0, description="Vehicle heading in degrees"),
     speed_kmh: Optional[float] = Query(default=None, ge=0.0, description="Vehicle speed in km/h"),
 ) -> FrameResponse:
-    """Receive and validate camera frame from a participant smartphone vehicle."""
-    # 0. Read bytes in memory immediately to consume upload stream
-    frame_bytes = await file.read()
-    file_size = len(frame_bytes)
-
-    # 1. Validate vehicle ID format
-    if not re.match(r"^[A-Za-z0-9_-]{1,32}$", vehicle_id):
+    """Receive and validate a still camera frame from a participant smartphone vehicle."""
+    # 1. Validate vehicle ID strictly BEFORE reading upload bytes
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", vehicle_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid vehicle_id format: '{vehicle_id}'. Must be alphanumeric 1-32 chars.",
         )
 
-    # 2. Device role validation: Ambulance uses configured designated lane; camera is for normal vehicles
+    # 2. Device role validation BEFORE reading upload bytes
     dev_svc = get_device_service()
     dev = dev_svc.get_device(vehicle_id)
     if dev is not None and dev.role == DeviceRole.AMBULANCE:
@@ -256,51 +294,19 @@ async def upload_frame(
             detail="Ambulance uses configured designated lane; camera lane detection is for normal vehicles.",
         )
 
-    ws_manager = get_ws_manager()
+    # 3. Bounded read (prevent unbounded RAM exhaustion)
+    frame_bytes = await file.read(MAX_FRAME_SIZE_BYTES + 1)
+    file_size = len(frame_bytes)
 
-    # If coordinates are supplied with frame, synchronize immediately into vehicle state
-    now_ts = time.time()
-    if lat is not None and lng is not None:
-        from models import VehicleState
-        existing = ws_manager.get_vehicle_state(vehicle_id)
-        if existing is not None:
-            existing.lat = lat
-            existing.lng = lng
-            if heading_deg is not None:
-                existing.heading_deg = heading_deg
-            if speed_kmh is not None:
-                existing.speed_kmh = speed_kmh
-            existing.ts = now_ts
-            existing.received_at = now_ts
-            ws_manager.set_vehicle_state(vehicle_id, existing)
-        else:
-            new_state = VehicleState(
-                vehicle_id=vehicle_id,
-                lat=lat,
-                lng=lng,
-                heading_deg=heading_deg,
-                speed_kmh=speed_kmh,
-                ts=now_ts,
-                received_at=now_ts,
-            )
-            ws_manager.set_vehicle_state(vehicle_id, new_state)
-
-    # Check vehicle registration in ws_manager or device_service
-    if not ws_manager.has_vehicle(vehicle_id) and not ws_manager.get_vehicle_state(vehicle_id):
-        # Auto-register normal vehicle if valid
-        from models import DeviceRegisterRequest
-        dev_svc.register_device(DeviceRegisterRequest(device_id=vehicle_id, role=DeviceRole.NORMAL_VEHICLE))
-
-    # 3. File size validation
+    if file_size > MAX_FRAME_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Frame exceeds maximum allowed size of {MAX_FRAME_SIZE_BYTES // (1024 * 1024)} MB.",
+        )
     if file_size < MIN_FRAME_SIZE_BYTES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Frame payload too small ({file_size} bytes). Minimum {MIN_FRAME_SIZE_BYTES} bytes.",
-        )
-    if file_size > MAX_FRAME_SIZE_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"Frame exceeds maximum allowed size of {MAX_FRAME_SIZE_BYTES // (1024*1024)} MB.",
         )
 
     # 4. Format validation via magic bytes
@@ -322,6 +328,40 @@ async def upload_frame(
             detail="Malformed or corrupt image file.",
         ) from exc
 
+    # 6. Only AFTER image validation passes, sync GPS and register vehicle
+    ws_manager = get_ws_manager()
+    now_ts = time.time()
+    if lat is not None and lng is not None:
+        from models import VehicleState
+        existing = ws_manager.get_vehicle_state(vehicle_id)
+        if existing is not None:
+            existing.lat = lat
+            existing.lng = lng
+            if heading_deg is not None:
+                existing.heading_deg = heading_deg
+            if speed_kmh is not None:
+                existing.speed_kmh = speed_kmh
+            existing.ts = now_ts
+            existing.received_at = now_ts
+            ws_manager.set_vehicle_state(vehicle_id, existing)
+        else:
+            ws_manager.set_vehicle_state(
+                vehicle_id,
+                VehicleState(
+                    vehicle_id=vehicle_id,
+                    lat=lat,
+                    lng=lng,
+                    heading_deg=heading_deg,
+                    speed_kmh=speed_kmh,
+                    ts=now_ts,
+                    received_at=now_ts,
+                ),
+            )
+
+    if dev is None:
+        from models import DeviceRegisterRequest
+        dev_svc.register_device(DeviceRegisterRequest(device_id=vehicle_id, role=DeviceRole.NORMAL_VEHICLE))
+
     logger.info(
         "Phone camera frame received for vehicle %s: format=%s, dimensions=%dx%d, size=%.1f KB",
         vehicle_id,
@@ -331,7 +371,9 @@ async def upload_frame(
         file_size / 1024.0,
     )
 
-    result = process_frame(
+    import asyncio
+    result = await asyncio.to_thread(
+        process_frame,
         vehicle_id=vehicle_id,
         frame_bytes=frame_bytes,
         timestamp=now_ts,

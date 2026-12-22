@@ -57,8 +57,9 @@ async def _handle_telemetry(vehicle_id: str, websocket: WebSocket, raw: Any) -> 
     ws_manager = get_ws_manager()
 
     if isinstance(raw, dict):
-        if "vehicle_id" not in raw and "id" not in raw:
-            raw["vehicle_id"] = vehicle_id
+        # Always bind telemetry to the WebSocket path vehicle_id to prevent spoofing
+        raw = dict(raw)
+        raw["vehicle_id"] = vehicle_id
 
     # --- 1. Validate -----------------------------------------------------
     try:
@@ -81,9 +82,23 @@ async def _handle_telemetry(vehicle_id: str, websocket: WebSocket, raw: Any) -> 
         return
 
     # --- 2. Store state --------------------------------------------------
+    is_simulated = bool(raw.get("simulated", False)) if isinstance(raw, dict) else False
+    prev = ws_manager.get_vehicle_state(vehicle_id)
+    if (
+        prev is not None
+        and prev.simulated == is_simulated
+        and telemetry.ts > 0
+        and prev.ts > 0
+        and telemetry.ts < prev.ts
+    ):
+        logger.debug("Ignored out-of-order vehicle %s telemetry: ts=%.3f < prev=%.3f", vehicle_id, telemetry.ts, prev.ts)
+        await websocket.send_json({"type": "ignored", "vehicle_id": vehicle_id, "reason": "out_of_order_timestamp"})
+        return
+
     state = VehicleState(
         **telemetry.model_dump(),
         received_at=time.time(),
+        simulated=is_simulated,
     )
     ws_manager.set_vehicle_state(vehicle_id, state)
 

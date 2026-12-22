@@ -11,7 +11,7 @@
     <link rel="icon" type="image/svg+xml" href="/frontend/ambulance/favicon.svg">
 
     <link rel="stylesheet" href="/frontend/vendor/leaflet.css">
-    <link rel="stylesheet" href="ambulance.css">
+    <link rel="stylesheet" href="ambulance.css?v=2">
 </head>
 <body>
     <div class="app">
@@ -86,7 +86,7 @@
                     <span class="label">Emergency:</span>
                     <span class="value" id="emergencyValue">OFF</span>
                 </div>
-                <button class="toggle-btn" id="emergencyToggle">EMERGENCY: OFF</button>
+                <button class="toggle-btn off" id="emergencyToggle">EMERGENCY: OFF</button>
                 <p class="hint">When ON, the ambulance is flagged as an emergency vehicle.</p>
             </section>
         </main>
@@ -105,6 +105,6 @@
     </div>
 
     <script src="/frontend/vendor/leaflet.js"></script>
-    <script src="ambulance.js"></script>
+    <script src="ambulance.js?v=2"></script>
 </body>
 </html>

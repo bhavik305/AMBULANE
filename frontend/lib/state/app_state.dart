@@ -13,6 +13,18 @@ enum AppRole {
   vivaSimulation,
 }
 
+enum EvasStatus {
+  connecting,
+  connected,
+  disconnected,
+  gpsSearching,
+  gpsReady,
+  gpsStale,
+  simulated,
+  live,
+  unknown,
+}
+
 class AppState extends ChangeNotifier {
   final SimulationEngine _simEngine = SimulationEngine();
   final AlertFeedbackService _feedback = AlertFeedbackService();
@@ -30,6 +42,16 @@ class AppState extends ChangeNotifier {
   StreamSubscription? _simSub;
   StreamSubscription? _wsAlertSub;
   StreamSubscription? _wsClearSub;
+  StreamSubscription? _wsStatusSub;
+  StreamSubscription? _wsFleetSub;
+  StreamSubscription? _locSub;
+  List<Map<String, double>> _activeRoutePoints = const [];
+  EvasStatus _gpsStatus = EvasStatus.unknown;
+  double? _lastLat;
+  double? _lastLng;
+  double? _lastSpeedKmh;
+  double? _lastHeadingDeg;
+  DateTime? _lastGpsTime;
 
   AppState() {
     _init();
@@ -51,6 +73,19 @@ class AppState extends ChangeNotifier {
   VehicleNode? get currentTargetVehicle => _simEngine.getTargetVehicle();
   bool get isWsConnected => _wsService.isConnected;
   String get backendUrl => _wsService.currentUrl;
+  List<Map<String, double>> get activeRoutePoints => _activeRoutePoints;
+  EvasStatus get connectionState =>
+      _useBackend ? (_wsService.isConnected ? EvasStatus.connected : EvasStatus.disconnected) : EvasStatus.simulated;
+  EvasStatus get gpsStatus {
+    if (!_useBackend) return EvasStatus.simulated;
+    if (_lastGpsTime != null && DateTime.now().difference(_lastGpsTime!).inSeconds > 20) {
+      return EvasStatus.gpsStale;
+    }
+    return _gpsStatus;
+  }
+  double? get liveLat => _lastLat;
+  double? get liveLng => _lastLng;
+  double? get liveSpeedKmh => _lastSpeedKmh;
 
   Future<void> _init() async {
     await _feedback.init();
@@ -82,6 +117,33 @@ class AppState extends ChangeNotifier {
         _feedback.stopAlert();
         notifyListeners();
       }
+    });
+
+    // Listen to WebSocket connection status (clear alerts on disconnect)
+    _wsStatusSub = _wsService.onConnectionStatus.listen((connected) {
+      if (_useBackend && !connected) {
+        _activeAlert = null;
+        _feedback.stopAlert();
+      }
+      notifyListeners();
+    });
+
+    // Listen to fleet updates including real route corridor points
+    _wsFleetSub = _wsService.onFleetUpdate.listen((data) {
+      if (!_useBackend) return;
+      final journey = data['active_journey'];
+      if (journey is Map<String, dynamic> && journey['route_points'] is List) {
+        final pts = <Map<String, double>>[];
+        for (final p in (journey['route_points'] as List)) {
+          if (p is Map && p['lat'] is num && p['lng'] is num) {
+            pts.add({'lat': (p['lat'] as num).toDouble(), 'lng': (p['lng'] as num).toDouble()});
+          }
+        }
+        _activeRoutePoints = pts;
+      } else {
+        _activeRoutePoints = const [];
+      }
+      notifyListeners();
     });
 
     // Initial evaluation
@@ -126,15 +188,15 @@ class AppState extends ChangeNotifier {
     _simEngine.setVehicleLane(_myVehicleId, lane);
     _recalculateAlert();
 
-    if (_useBackend && _wsService.isConnected) {
-      final v = _simEngine.vehicles[_myVehicleId];
+    if (_useBackend && _wsService.isConnected && _lastLat != null && _lastLng != null) {
       _wsService.sendLocationUpdate(
         vehicleId: _myVehicleId,
-        lat: v?.latitude ?? 12.9748,
-        lng: v?.longitude ?? 77.5946,
-        speedKmh: v?.speedKmh ?? 40.0,
-        heading: v?.headingDeg ?? 0.0,
+        lat: _lastLat!,
+        lng: _lastLng!,
+        speedKmh: _lastSpeedKmh,
+        heading: _lastHeadingDeg,
         lane: lane,
+        simulated: false,
       );
     }
 
@@ -208,14 +270,44 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> connectBackend(String url) async {
-    await _wsService.connect(url, vehicleId: _myVehicleId);
     _useBackend = true;
+    await _wsService.connect(url, vehicleId: _myVehicleId);
+    // Start real GPS tracking when entering live backend mode
+    final granted = await _locationService.requestPermission();
+    if (granted) {
+      _gpsStatus = EvasStatus.gpsSearching;
+      _locSub?.cancel();
+      _locSub = _locationService.startTracking().listen((pos) {
+        _lastLat = pos.latitude;
+        _lastLng = pos.longitude;
+        _lastSpeedKmh = pos.speed >= 0 ? pos.speed * 3.6 : null;
+        _lastHeadingDeg = (pos.heading >= 0 && pos.heading < 360) ? pos.heading : null;
+        _lastGpsTime = DateTime.now();
+        _gpsStatus = EvasStatus.gpsReady;
+        if (_wsService.isConnected) {
+          _wsService.sendLocationUpdate(
+            vehicleId: _myVehicleId,
+            lat: pos.latitude,
+            lng: pos.longitude,
+            speedKmh: _lastSpeedKmh,
+            heading: _lastHeadingDeg,
+            simulated: false,
+          );
+        }
+        notifyListeners();
+      });
+    } else {
+      _gpsStatus = EvasStatus.unknown;
+    }
     notifyListeners();
   }
 
   void disconnectBackend() {
+    _locSub?.cancel();
+    _locSub = null;
     _wsService.disconnect();
     _useBackend = false;
+    _activeRoutePoints = const [];
     _recalculateAlert();
     notifyListeners();
   }
@@ -225,6 +317,9 @@ class AppState extends ChangeNotifier {
     _simSub?.cancel();
     _wsAlertSub?.cancel();
     _wsClearSub?.cancel();
+    _wsStatusSub?.cancel();
+    _wsFleetSub?.cancel();
+    _locSub?.cancel();
     _simEngine.dispose();
     _feedback.dispose();
     _wsService.dispose();

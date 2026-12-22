@@ -58,6 +58,8 @@ class TemporalLaneTracker:
         if dt > 3.0:
             self._history_lanes.clear()
             self._smoothed_offset = None
+            self._current_lane = None
+            self._current_conf = 0.0
 
         # 1. Illumination condition assessment
         lighting_condition = "NORMAL"

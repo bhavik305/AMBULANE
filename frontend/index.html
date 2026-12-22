@@ -15,7 +15,8 @@
 
   <!-- Leaflet Interactive Map Engine & OpenStreetMap CSS -->
   <link rel="stylesheet" href="/frontend/vendor/leaflet.css">
-  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="map.css?v=7">
+  <link rel="stylesheet" href="app.css?v=7">
 </head>
 <body>
   <div class="app-container">
@@ -27,9 +28,9 @@
       </div>
 
       <div class="header-actions">
-        <div class="pill-v2v" id="v2vPill" title="V2V Telemetry Status">
-          <div class="status-dot pulsing" id="statusDot"></div>
-          <span id="v2vStatusText">V2V</span>
+        <div class="pill-v2v" id="v2vPill" title="WebSocket Connection Status">
+          <div class="status-dot" id="statusDot" style="background-color: var(--text-muted); box-shadow: none;"></div>
+          <span id="v2vStatusText">OFFLINE</span>
         </div>
 
         <button class="icon-btn" id="soundToggleBtn" title="Toggle Siren Audio" aria-label="Toggle Siren Audio">
@@ -75,7 +76,7 @@
                 </div>
               </div>
               <div style="display: flex; gap: 6px; align-items: center;">
-                <span class="badge-pill" id="hudModeBadge" style="background: rgba(34, 197, 94, 0.15); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3);">LIVE</span>
+                <span class="badge-pill" id="hudModeBadge" style="background: rgba(113, 113, 122, 0.2); color: var(--text-muted); border: 1px solid var(--border);">DISCONNECTED</span>
                 <span class="badge-pill" id="hudRoleBadge">VEHICLE</span>
               </div>
             </div>
@@ -96,17 +97,17 @@
             </div>
           </div>
 
-          <!-- Status Area (Safe / Emergency / Proximity Alert) -->
-          <div id="alertBanner" class="alert-banner safe">
+          <!-- Status Area (Unknown / Safe / Emergency / Proximity Alert) -->
+          <div id="alertBanner" class="alert-banner">
             <div class="alert-accent-bar"></div>
             <div class="alert-body">
               <div class="alert-header">
-                <svg id="alertIcon" width="20" height="20" viewBox="0 0 24 24" fill="#22C55E">
+                <svg id="alertIcon" width="20" height="20" viewBox="0 0 24 24" fill="#71717A">
                   <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
                 </svg>
-                <span id="alertTitle" class="alert-title">Path is Clear</span>
+                <span id="alertTitle" class="alert-title">Connecting to Backend...</span>
               </div>
-              <div id="alertSubtitle" class="alert-subtitle">No active emergency vehicles detected in your path.</div>
+              <div id="alertSubtitle" class="alert-subtitle">Status unknown until live WebSocket telemetry is received.</div>
 
               <!-- Emergency Metrics (Visible when alerted) -->
               <div id="emergencyMetrics" class="emergency-metrics" style="display: none;">
@@ -571,7 +572,7 @@
                 <span class="card-section-title">JUNCTION CONTROLLER HARDWARE</span>
                 <div style="font-size: 12px; color: var(--text-muted);">MG Road & Brigade Rd (JUNC_01)</div>
               </div>
-              <span class="badge-pill active" id="esp32HwBadge">ESP32: CONNECTED (COM5)</span>
+              <span class="badge-pill" id="esp32HwBadge">SIMULATED (NO ESP32)</span>
             </div>
 
             <div class="approach-row" style="margin-top: 10px;">
@@ -647,6 +648,27 @@
         <div class="map-screen-wrapper">
           <div id="tabMapSlot" style="width: 100%; height: 100%; min-height: 480px; flex: 1 1 auto; position: relative;"></div>
         </div>
+        <div class="card" id="mapDiagnosticsPanel" style="margin-top: 12px; font-size: 12px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span class="card-section-title" style="margin: 0;">MAP &amp; ROUTING DIAGNOSTICS</span>
+            <a href="/map-test" target="_blank" style="color: #38BDF8; text-decoration: none; font-size: 11px;">Open Standalone Map Test ↗</a>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px;">
+            <div>Leaflet Loaded: <strong id="diagLeafletLoaded">—</strong></div>
+            <div>Map Initialized: <strong id="diagMapInit">—</strong></div>
+            <div>Container Size: <strong id="diagContainerSize">—</strong></div>
+            <div>Tile Server: <strong id="diagTileStatus">CONNECTING</strong></div>
+            <div>Last Tile Source: <strong id="diagTileSource">—</strong></div>
+            <div>Tiles Loaded / Err: <strong id="diagTileCounts">0 / 0</strong></div>
+            <div>Proxy Status: <strong id="diagProxyStatus">—</strong></div>
+            <div>Last Tile OK: <strong id="diagLastTile">—</strong></div>
+            <div>Routing (OSRM): <strong id="diagRouteStatus">READY</strong></div>
+            <div>Map Update: <strong id="diagMapUpdate">—</strong></div>
+            <div>Route Info: <strong id="diagRouteInfo">—</strong></div>
+            <div style="grid-column: 1 / -1; word-break: break-all;">Tile URL: <strong id="diagTileUrl">—</strong></div>
+            <div style="grid-column: 1 / -1; word-break: break-all;">Last Error: <strong id="diagLastErr">None</strong></div>
+          </div>
+        </div>
       </section>
 
       <!-- 5. SETTINGS & INTEGRATION SCREEN -->
@@ -711,6 +733,8 @@
               <option value="V003">V003 — Hatchback (Right Lane 3)</option>
             </select>
           </div>
+        </div>
+
         <div class="settings-section-title">HONEST DEMONSTRATION MODE (DETERMINISTIC TEST FIXTURES)</div>
         <div class="card">
           <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
@@ -748,7 +772,7 @@
           </div>
           <div class="form-group" id="adminPinGroup" style="display: none;">
             <label class="form-label" for="regAdminPin">Admin PIN (Required for AMBULANCE role)</label>
-            <input type="password" id="regAdminPin" class="form-input" placeholder="Enter PIN (e.g. 9911)">
+            <input type="password" id="regAdminPin" class="form-input" placeholder="Enter configured admin PIN">
           </div>
           <button id="btnRegisterDevice" class="btn-primary" style="width: 100%;">Register Device</button>
         </div>
@@ -849,7 +873,9 @@
 
   <!-- Leaflet Map Engine & Application Logic -->
   <script src="/frontend/vendor/leaflet.js"></script>
-  <script src="app.js"></script>
+  <script src="/frontend/js/map_engine.js?v=7"></script>
+  <script src="map.js?v=7"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
 

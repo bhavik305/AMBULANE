@@ -153,26 +153,26 @@
   function startBrowserGeolocation() {
     const isSecure = window.isSecureContext !== false;
 
-    // Ensure state.myPosition has a sensible default corridor position
-    if (!state.myPosition) {
-      state.myPosition = { lat: 9.4580, lng: 76.4407 };
-      renderHUD();
-      updateMapMarkers();
-    }
-
     if (!navigator.geolocation || !isSecure) {
-      const reason = !isSecure ? 'HTTP LAN origin (insecure context blocks GPS)' : 'Geolocation unsupported';
+      const reason = !isSecure
+        ? 'Insecure HTTP LAN origin blocks browser GPS (use HTTPS or localhost)'
+        : 'Geolocation not supported by this browser';
       console.warn('Geolocation notice:', reason);
       if ($('hudGpsStatus')) {
-        $('hudGpsStatus').textContent = !isSecure ? 'HTTP LAN (DEMO COORDS)' : 'UNSUPPORTED';
+        $('hudGpsStatus').textContent = !isSecure ? 'GPS_UNAVAILABLE (HTTP)' : 'GPS_UNAVAILABLE';
         $('hudGpsStatus').style.color = '#eab308';
       }
       if ($('ambCurrentGpsLabel')) {
-        $('ambCurrentGpsLabel').textContent = 'Using demo coordinates (HTTP LAN)';
+        $('ambCurrentGpsLabel').textContent = reason;
       }
+      renderHUD();
       return;
     }
     if (geoWatchId !== null) return;
+    if ($('hudGpsStatus')) {
+      $('hudGpsStatus').textContent = 'GPS_SEARCHING';
+      $('hudGpsStatus').style.color = '#38BDF8';
+    }
 
     geoWatchId = navigator.geolocation.watchPosition(
       (pos) => {
@@ -239,20 +239,18 @@
       },
       (err) => {
         const isSec = window.isSecureContext !== false;
-        const msg = (err.code === 1 && !isSec) ? 'Insecure HTTP origin blocks GPS' : (err.message || 'GPS error');
+        const msg = (err.code === 1 && !isSec)
+          ? 'Insecure HTTP origin blocks GPS'
+          : (err.message || 'GPS error');
         console.warn('Browser geolocation status:', msg);
         if ($('hudGpsStatus')) {
-          $('hudGpsStatus').textContent = 'DEMO GPS (CORRIDOR)';
-          $('hudGpsStatus').style.color = '#eab308';
+          $('hudGpsStatus').textContent = 'GPS_UNAVAILABLE';
+          $('hudGpsStatus').style.color = '#f87171';
         }
         if ($('ambCurrentGpsLabel')) {
-          $('ambCurrentGpsLabel').textContent = 'GPS unavailable — using demo coords';
-        }
-        if (!state.myPosition) {
-          state.myPosition = { lat: 9.4580, lng: 76.4407 };
+          $('ambCurrentGpsLabel').textContent = `GPS unavailable: ${msg}`;
         }
         renderHUD();
-        updateMapMarkers();
       },
       { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
     );
@@ -494,17 +492,29 @@
 
       state.ws.onclose = () => {
         state.wsConnected = false;
-        $('statusDot').style.backgroundColor = 'var(--text-muted)';
-        $('statusDot').style.boxShadow = 'none';
-        $('v2vStatusText').textContent = 'STANDALONE';
-        $('wsStatusBadge').textContent = 'DISCONNECTED';
-        $('wsStatusBadge').style.color = 'var(--text-muted)';
-        $('btnConnectWs').disabled = false;
-        $('btnDisconnectWs').disabled = true;
+        state.activeAlert = null;
+        stopSirenSound();
+        const dot = $('statusDot');
+        if (dot) {
+          dot.classList.remove('pulsing');
+          dot.style.backgroundColor = '#F87171';
+          dot.style.boxShadow = 'none';
+        }
+        if ($('v2vStatusText')) $('v2vStatusText').textContent = 'DISCONNECTED';
+        if ($('wsStatusBadge')) {
+          $('wsStatusBadge').textContent = 'DISCONNECTED';
+          $('wsStatusBadge').style.color = '#F87171';
+        }
+        if ($('hudModeBadge')) {
+          $('hudModeBadge').textContent = state.isDemoModeActive ? 'SIMULATED' : 'DISCONNECTED';
+          $('hudModeBadge').style.color = state.isDemoModeActive ? '#EAB308' : '#F87171';
+        }
+        if ($('btnConnectWs')) $('btnConnectWs').disabled = false;
+        if ($('btnDisconnectWs')) $('btnDisconnectWs').disabled = true;
         updateMapTelemetryBanner();
+        renderHUD();
 
         if (state.useBackend) {
-          // Attempt auto-reconnect in 3s
           clearTimeout(state.wsReconnectTimer);
           state.wsReconnectTimer = setTimeout(() => {
             if (state.useBackend) connectBackend();
@@ -647,10 +657,14 @@
           id: data.ambulance.id || 'AMB01',
           lat: data.ambulance.lat,
           lng: data.ambulance.lng,
-          speedKmh: data.ambulance.speed_kmh || 0,
-          headingDeg: data.ambulance.heading_deg || 0,
+          speedKmh: data.ambulance.speed_kmh ?? 0,
+          headingDeg: data.ambulance.heading_deg ?? 0,
           lane: data.ambulance.lane || 2,
-          emergency: data.ambulance.emergency ?? true
+          emergency: data.ambulance.emergency ?? false,
+          ts: data.ambulance.ts || null,
+          receivedAt: data.ambulance.received_at || null,
+          isStale: Boolean(data.ambulance.is_stale),
+          simulated: Boolean(data.ambulance.simulated)
         };
       } else if (data.ambulance === null && !state.isDemoModeActive) {
         state.ambulance = null;
@@ -737,27 +751,52 @@
       $('ambDistUnit').textContent = 'm';
       $('distIconBox').style.color = 'var(--emergency)';
     } else {
-      banner.className = 'alert-banner safe';
       const isAmbEmergency = state.ambulance && state.ambulance.emergency;
+      const isAmbStale = state.ambulance && (state.ambulance.isStale || (state.ambulance.ts && (Date.now() / 1000 - state.ambulance.ts > 20)));
       const hasActiveJourney = state.activeJourney && state.activeJourney.is_active;
 
-      if (hasActiveJourney && isAmbEmergency) {
+      if (!state.wsConnected && !state.isDemoModeActive) {
+        banner.className = 'alert-banner';
+        $('alertTitle').textContent = 'DISCONNECTED — Status Unknown';
+        $('alertSubtitle').textContent = 'Backend WebSocket offline. Cannot verify emergency traffic clearance.';
+        $('alertIcon').setAttribute('fill', '#F59E0B');
+        laneBadge.className = 'lane-status-badge';
+        laneBadge.textContent = 'UNKNOWN';
+      } else if (isAmbStale) {
+        banner.className = 'alert-banner';
+        $('alertTitle').textContent = 'GPS_STALE — Alert Suppressed';
+        $('alertSubtitle').textContent = 'Ambulance telemetry is older than 20s. Safety status cannot be confirmed.';
+        $('alertIcon').setAttribute('fill', '#F59E0B');
+        laneBadge.className = 'lane-status-badge';
+        laneBadge.textContent = 'STALE';
+      } else if (hasActiveJourney && isAmbEmergency) {
+        banner.className = 'alert-banner safe';
         $('alertTitle').textContent = 'Path is Clear';
         $('alertSubtitle').textContent = 'Emergency vehicle active in adjacent corridor.';
+        $('alertIcon').setAttribute('fill', '#22C55E');
+        laneBadge.className = 'lane-status-badge safe';
+        laneBadge.textContent = 'CLEAR';
       } else if (hasActiveJourney) {
+        banner.className = 'alert-banner safe';
         $('alertTitle').textContent = 'Ambulance on Standby';
         $('alertSubtitle').textContent = 'Ambulance journey active in non-emergency standby.';
+        $('alertIcon').setAttribute('fill', '#22C55E');
+        laneBadge.className = 'lane-status-badge safe';
+        laneBadge.textContent = 'STANDBY';
       } else {
-        $('alertTitle').textContent = 'No active ambulance journey.';
-        $('alertSubtitle').textContent = 'No emergency vehicle route corridor currently active.';
+        banner.className = 'alert-banner safe';
+        $('alertTitle').textContent = 'No Active Emergency';
+        $('alertSubtitle').textContent = state.isDemoModeActive
+          ? 'SIMULATED mode active — no emergency corridor conflict.'
+          : 'Connected to backend. No emergency vehicle route corridor currently active.';
+        $('alertIcon').setAttribute('fill', '#22C55E');
+        laneBadge.className = 'lane-status-badge safe';
+        laneBadge.textContent = 'CLEAR';
       }
-      $('alertIcon').setAttribute('fill', '#22C55E');
 
       metrics.style.display = 'none';
       clearActions.style.display = 'none';
       badge.classList.remove('visible');
-      laneBadge.className = 'lane-status-badge safe';
-      laneBadge.textContent = 'CLEAR';
 
       // Distance to ambulance
       const myVeh = state.vehicles[state.myVehicleId] || state.myPosition;
@@ -828,10 +867,13 @@
     }
     if ($('hudGpsStatus')) {
       if (myVeh && isValidCoordinate(myVeh.lat, myVeh.lng)) {
-        $('hudGpsStatus').textContent = state.isDemoModeActive ? 'SIMULATED GPS' : 'LIVE GPS FIX';
-        $('hudGpsStatus').style.color = '#4ADE80';
+        $('hudGpsStatus').textContent = state.isDemoModeActive ? 'SIMULATED' : 'GPS_READY';
+        $('hudGpsStatus').style.color = state.isDemoModeActive ? '#EAB308' : '#4ADE80';
+      } else if (window.isSecureContext === false) {
+        $('hudGpsStatus').textContent = 'GPS_UNAVAILABLE (HTTP)';
+        $('hudGpsStatus').style.color = '#EAB308';
       } else {
-        $('hudGpsStatus').textContent = 'WAITING FOR DATA';
+        $('hudGpsStatus').textContent = 'GPS_SEARCHING';
         $('hudGpsStatus').style.color = 'var(--text-muted)';
       }
     }
@@ -855,16 +897,18 @@
       $('hudConnStatus').style.color = state.wsConnected ? '#4ADE80' : '#F87171';
     }
     if ($('hudLastUpdate')) {
-      $('hudLastUpdate').textContent = new Date().toLocaleTimeString();
+      const ts = (state.ambulance && state.ambulance.ts) || (myVeh && myVeh.ts) || null;
+      $('hudLastUpdate').textContent = ts ? new Date(ts * 1000).toLocaleTimeString() : '—';
     }
 
     // 5. Update Ambulance Console Status fields
     if ($('ambConnStatus')) {
-      $('ambConnStatus').textContent = state.wsConnected ? 'WEBSOCKET ONLINE' : 'DISCONNECTED';
+      $('ambConnStatus').textContent = state.wsConnected ? 'CONNECTED' : 'DISCONNECTED';
       $('ambConnStatus').style.color = state.wsConnected ? '#4ADE80' : '#F87171';
     }
     if ($('ambLastUpdate')) {
-      $('ambLastUpdate').textContent = new Date().toLocaleTimeString();
+      const ts = state.ambulance && state.ambulance.ts;
+      $('ambLastUpdate').textContent = ts ? new Date(ts * 1000).toLocaleTimeString() : '—';
     }
     if ($('ambGpsCoords')) {
       if (state.ambulance && isValidCoordinate(state.ambulance.lat, state.ambulance.lng)) {
@@ -1107,8 +1151,12 @@
     }
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setPhoneCameraStatus('CAMERA UNAVAILABLE', 'Browser getUserMedia API not supported');
-      showToast('Camera API not supported in this browser.');
+      const needsHttps = window.isSecureContext === false;
+      const reason = needsHttps
+        ? 'Smartphone camera requires HTTPS (or localhost). Current HTTP LAN origin is blocked by browser security.'
+        : 'Browser getUserMedia API not supported';
+      setPhoneCameraStatus('CAMERA UNAVAILABLE', reason);
+      showToast(needsHttps ? 'Camera requires HTTPS on remote phones!' : 'Camera API not supported in this browser.');
       return;
     }
 
@@ -1244,18 +1292,19 @@
       let queryParams = '';
       if (state.myPosition && isValidCoordinate(state.myPosition.lat, state.myPosition.lng)) {
         queryParams = `?lat=${state.myPosition.lat}&lng=${state.myPosition.lng}`;
-        if (state.myPosition.heading !== null && state.myPosition.heading !== undefined) {
-          queryParams += `&heading_deg=${state.myPosition.heading}`;
+        if (state.headingDeg !== null && state.headingDeg !== undefined && !isNaN(state.headingDeg)) {
+          queryParams += `&heading_deg=${Math.max(0, Math.min(359.9, state.headingDeg))}`;
         }
-        if (state.myPosition.speed !== null && state.myPosition.speed !== undefined) {
-          queryParams += `&speed_kmh=${state.myPosition.speed}`;
+        if (state.speedKmh !== null && state.speedKmh !== undefined && !isNaN(state.speedKmh)) {
+          queryParams += `&speed_kmh=${Math.max(0, state.speedKmh)}`;
         }
       }
 
       const uploadUrl = `/api/camera/frame/${encodeURIComponent(state.myVehicleId)}${queryParams}`;
       const res = await fetch(uploadUrl, {
         method: 'POST',
-        body: formData
+        body: formData,
+        signal: AbortSignal.timeout(10000)
       });
 
       if (!res.ok) {
@@ -1267,7 +1316,7 @@
       const resObj = data.result;
 
       if (resObj && resObj.lane) {
-        setPhoneCameraStatus('LANE DETECTED');
+        setPhoneCameraStatus(resObj.lane !== 'UNKNOWN' ? 'LANE DETECTED' : 'CAMERA READY');
 
         // Update state
         state.camera.lane = resObj.lane;
@@ -1278,14 +1327,29 @@
         state.camera.dataSource = resObj.data_source;
         state.camera.latencyMs = resObj.processing_time_ms;
 
-        // Update HUD
+        // Update HUD & full honest AI diagnostics
         if ($('camLaneVal')) {
           const hasLane = resObj.lane !== 'UNKNOWN';
-          $('camLaneVal').textContent = hasLane ? resObj.lane : 'UNKNOWN (Insufficient Visibility)';
+          $('camLaneVal').textContent = hasLane ? resObj.lane : `UNKNOWN (${resObj.failure_reason || 'Insufficient Visibility'})`;
           $('camLaneVal').style.color = hasLane ? (resObj.lane === 'CENTER' ? 'var(--safe)' : 'var(--warning)') : 'var(--text-muted)';
         }
         if ($('camConfVal')) {
-          $('camConfVal').textContent = resObj.lane_confidence ? `${Math.round(resObj.lane_confidence * 100)}%` : '—';
+          $('camConfVal').textContent = (resObj.lane_confidence !== null && resObj.lane_confidence !== undefined)
+            ? `${Math.round(resObj.lane_confidence * 100)}%`
+            : '—';
+        }
+        if ($('camOffsetVal')) {
+          $('camOffsetVal').textContent = (resObj.lateral_offset_m !== null && resObj.lateral_offset_m !== undefined)
+            ? `${resObj.lateral_offset_m.toFixed(2)} m`
+            : '—';
+        }
+        if ($('camLightVal')) {
+          $('camLightVal').textContent = resObj.lighting_condition || 'UNKNOWN';
+        }
+        if ($('camModelBadge')) {
+          $('camModelBadge').textContent = resObj.model_type === 'pytorch_lane_net'
+            ? `PyTorch CNN (${resObj.device || 'cpu'})`
+            : `CV Fallback${resObj.model_loaded ? ' (PyTorch Aux Loaded)' : ''}`;
         }
         if ($('camTotalLanesVal')) {
           $('camTotalLanesVal').textContent = resObj.total_lanes ? `${resObj.total_lanes} (${resObj.direction_lanes ? resObj.direction_lanes + ' Fwd' : ''})` : 'Not in OSM';
@@ -1349,324 +1413,53 @@
   }
 
   // ==========================================================================
-  // OPENSTREETMAP + LEAFLET INTERACTIVE MAP & OSRM ROUTE ENGINE (PHASES 2, 4)
+  // MAP DELEGATION TO INDEPENDENT MODULE (frontend/map.js -> window.EVASMap)
   // ==========================================================================
-  let leafletMap = null;
-  let tileLayer = null;
-  let ambMarker = null;
-  let myVehicleMarker = null;
-  let destMarker = null;
-  let junctionMarker = null;
-  let vehicleMarkers = {};
-  let corridorPolyline = null;
-  let isMapInitializing = false;
-
-    function attachMapToCurrentView() {
-    const mapWrapper = $('mapSharedWrapper');
-    if (!mapWrapper) return;
-
-    let targetSlot = null;
-    if (state.currentTab === 'map') {
-      targetSlot = $('tabMapSlot');
-    } else if (state.currentTab === 'driver') {
-      if (state.operatingMode === 'AMBULANCE') {
-        targetSlot = $('ambulanceMapSlot');
-      } else {
-        targetSlot = $('vehicleMapSlot');
-      }
-    }
-
-    if (targetSlot && mapWrapper.parentElement !== targetSlot) {
-      targetSlot.appendChild(mapWrapper);
-    }
-
-    if (leafletMap) {
-      const revalidate = () => {
-        if (!leafletMap) return;
-        leafletMap.invalidateSize(true);
-        let c = [9.4580, 76.4407];
-        if (state.ambulance && isValidCoordinate(state.ambulance.lat, state.ambulance.lng)) {
-          c = [state.ambulance.lat, state.ambulance.lng];
-        } else if (state.myPosition && isValidCoordinate(state.myPosition.lat, state.myPosition.lng)) {
-          c = [state.myPosition.lat, state.myPosition.lng];
-        }
-        leafletMap.panTo(c, { animate: false });
-      };
-
-      // Staggered invalidations ensure mobile and desktop recalculate layout cleanly
-      setTimeout(revalidate, 50);
-      setTimeout(revalidate, 200);
-      setTimeout(revalidate, 500);
+  function attachMapToCurrentView() {
+    if (window.EVASMap) {
+      window.EVASMap.attachToView(state.currentTab, state.operatingMode);
     }
   }
 
   function initLeafletMap() {
-    if (leafletMap || isMapInitializing) return;
-    if (!window.L || !window.L.map) {
-      setTimeout(initLeafletMap, 150);
-      return;
-    }
-
-    const mapElem = $('map');
-    if (!mapElem) return;
-
-    isMapInitializing = true;
-    try {
-      // Set initial position immediately and unconditionally using corridor coordinates
-      let initialCenter = [9.4580, 76.4407];
-      let initialZoom = 15;
-
-      if (state.ambulance && isValidCoordinate(state.ambulance.lat, state.ambulance.lng)) {
-        initialCenter = [state.ambulance.lat, state.ambulance.lng];
-        initialZoom = 16;
-      } else if (state.myPosition && isValidCoordinate(state.myPosition.lat, state.myPosition.lng)) {
-        initialCenter = [state.myPosition.lat, state.myPosition.lng];
-        initialZoom = 16;
-      }
-
-      leafletMap = L.map('map', {
-        zoomControl: true,
-        attributionControl: true,
-      }).setView(initialCenter, initialZoom);
-
-      const primaryTileUrl = `${window.location.origin}/api/map/tiles/{z}/{x}/{y}.png`;
-      state.tileUrl = primaryTileUrl;
-
-      tileLayer = L.tileLayer(primaryTileUrl, {
-        maxZoom: 19,
-        crossOrigin: true,
-        referrerPolicy: 'strict-origin-when-cross-origin',
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors',
-      }).addTo(leafletMap);
-
-      let tileFailoverCount = 0;
-      tileLayer.on('tileerror', () => {
-        tileFailoverCount++;
-        if (tileFailoverCount === 3) {
-          console.warn('Local tile proxy error; failing over to direct OSM HTTPS...');
-          tileLayer.setUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
-        } else if (tileFailoverCount > 6) {
-          console.warn('Failing over to CartoDB Voyager...');
-          tileLayer.setUrl('https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png');
-        }
-      });
-
-      updateMapMarkers();
-      updateMapCorridor();
-      attachMapToCurrentView();
-
-      // Recalculate size after DOM rendering for mobile viewports
-      setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(true); }, 250);
-      setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(true); }, 600);
-
-      // Window resize / orientation change listeners for mobile
-      window.addEventListener('resize', () => {
-        if (leafletMap) leafletMap.invalidateSize(true);
-      });
-      window.addEventListener('orientationchange', () => {
-        setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(true); }, 300);
-      });
-
-      // ResizeObserver on map containers
-      if (window.ResizeObserver) {
-        const ro = new ResizeObserver(() => {
-          if (leafletMap) leafletMap.invalidateSize(true);
-        });
-        ro.observe(mapElem);
-        const wrapper = $('mapSharedWrapper');
-        if (wrapper) ro.observe(wrapper);
-      }
-    } catch (err) {
-      console.error('Error initializing Leaflet map:', err);
-    } finally {
-      isMapInitializing = false;
-    }
-  }
-
-  function getLeafletAmbulanceIcon() {
-    return L.divIcon({
-      className: 'custom-leaflet-marker',
-      html: `<div style="display:flex;align-items:center;justify-content:center;width:44px;height:44px;background:#EF4444;border:3px solid #FFFFFF;border-radius:50%;box-shadow:0 0 16px rgba(239,68,68,0.8);font-size:22px;cursor:pointer;">🚑</div>`,
-      iconSize: [44, 44],
-      iconAnchor: [22, 22]
+    if (!window.EVASMap) return;
+    window.EVASMap.init({
+      tileUrl: `${window.location.origin}/api/map/tiles/{z}/{x}/{y}.png`,
+      onToast: showToast,
     });
-  }
-
-  function getLeafletVehicleIcon(isTarget, label = '🚗') {
-    const bg = isTarget ? '#6366F1' : '#0284C7';
-    const border = isTarget ? '#A5B4FC' : '#FFFFFF';
-    return L.divIcon({
-      className: 'custom-leaflet-marker',
-      html: `<div style="display:flex;align-items:center;justify-content:center;width:38px;height:38px;background:${bg};border:2.5px solid ${border};border-radius:50%;box-shadow:0 0 12px ${bg};font-size:18px;cursor:pointer;">${label}</div>`,
-      iconSize: [38, 38],
-      iconAnchor: [19, 19]
-    });
-  }
-
-  function getLeafletDestIcon() {
-    return L.divIcon({
-      className: 'custom-leaflet-marker',
-      html: `<div style="display:flex;align-items:center;justify-content:center;width:40px;height:40px;background:#F59E0B;border:2.5px solid #FFFFFF;border-radius:50%;box-shadow:0 0 14px rgba(245,158,11,0.7);font-size:20px;cursor:pointer;">🏥</div>`,
-      iconSize: [40, 40],
-      iconAnchor: [20, 20]
-    });
-  }
-
-  function getLeafletJunctionIcon(isPriority) {
-    const lamp = isPriority ? '#22C55E' : '#EF4444';
-    return L.divIcon({
-      className: 'custom-leaflet-marker',
-      html: `<div style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;background:#18181B;border:2.5px solid ${lamp};border-radius:8px;box-shadow:0 0 10px ${lamp};font-size:16px;cursor:pointer;">🚦</div>`,
-      iconSize: [34, 34],
-      iconAnchor: [17, 17]
-    });
+    updateMapMarkers();
+    updateMapCorridor();
+    attachMapToCurrentView();
   }
 
   function updateMapMarkers() {
-    if (!leafletMap) return;
-
-    // 1. Ambulance Marker
-    if (state.ambulance && isValidCoordinate(state.ambulance.lat, state.ambulance.lng)) {
-      const ambPos = [state.ambulance.lat, state.ambulance.lng];
-      const isStale = state.ambulance.ts && (Date.now() / 1000 - state.ambulance.ts > 20);
-      const ambTooltip = `<b>Ambulance ${state.ambulance.id || 'AMB01'}</b><br>Mode: ${state.ambulance.emergency ? '🚨 EMERGENCY' : 'STANDBY'}<br>Lane: ${state.ambulance.lane || 2} ${isStale ? '<br><span style="color:#F59E0B">⚠️ STALE GPS (>20s)</span>' : ''}`;
-
-      if (!ambMarker) {
-        ambMarker = L.marker(ambPos, { icon: getLeafletAmbulanceIcon(), zIndexOffset: 1000 }).addTo(leafletMap);
-        ambMarker.bindTooltip(ambTooltip);
-      } else {
-        ambMarker.setLatLng(ambPos);
-        ambMarker.setTooltipContent(ambTooltip);
-      }
-    } else if (ambMarker) {
-      leafletMap.removeLayer(ambMarker);
-      ambMarker = null;
+    if (window.EVASMap) {
+      const dest = state.destinationLocation || (
+        state.activeJourney && isValidCoordinate(state.activeJourney.destination_lat, state.activeJourney.destination_lng)
+          ? { lat: state.activeJourney.destination_lat, lng: state.activeJourney.destination_lng, label: state.activeJourney.destination_name }
+          : null
+      );
+      window.EVASMap.updateMarkers({
+        ambulance: state.ambulance,
+        myPosition: state.myPosition,
+        myVehicleId: state.myVehicleId,
+        vehicles: state.vehicles,
+        destination: dest,
+        junction: state.junction,
+      });
     }
-
-    // 2. Destination Marker (from active journey or preview)
-    let destLat = null;
-    let destLng = null;
-    let destName = 'Destination';
-    if (state.activeJourney && isValidCoordinate(state.activeJourney.destination_lat, state.activeJourney.destination_lng)) {
-      destLat = state.activeJourney.destination_lat;
-      destLng = state.activeJourney.destination_lng;
-      destName = state.activeJourney.destination_name || 'Hospital Destination';
-    } else if (state.destinationLocation && isValidCoordinate(state.destinationLocation.lat, state.destinationLocation.lng)) {
-      destLat = state.destinationLocation.lat;
-      destLng = state.destinationLocation.lng;
-      destName = state.destinationLocation.name || 'Selected Destination';
-    } else if (state.activeRoutePoints.length >= 2) {
-      const last = state.activeRoutePoints[state.activeRoutePoints.length - 1];
-      destLat = last.lat;
-      destLng = last.lng;
-    }
-
-    if (isValidCoordinate(destLat, destLng)) {
-      if (!destMarker) {
-        destMarker = L.marker([destLat, destLng], { icon: getLeafletDestIcon(), zIndexOffset: 900 }).addTo(leafletMap);
-        destMarker.bindTooltip(`<b>🏥 ${destName}</b>`);
-      } else {
-        destMarker.setLatLng([destLat, destLng]);
-        destMarker.setTooltipContent(`<b>🏥 ${destName}</b>`);
-      }
-    } else if (destMarker) {
-      leafletMap.removeLayer(destMarker);
-      destMarker = null;
-    }
-
-    // 3. Participant Vehicle Marker
-    const myVeh = state.vehicles[state.myVehicleId] || state.myPosition;
-    if (myVeh && isValidCoordinate(myVeh.lat, myVeh.lng)) {
-      const myPos = [myVeh.lat, myVeh.lng];
-      const isTarget = !!state.activeAlert;
-      const myTooltip = `<b>Your Vehicle (${state.myVehicleId})</b><br>Lane: ${state.myLane}<br>${isTarget ? '⚠️ IN AMBULANCE CORRIDOR' : 'Path Clear'}`;
-
-      if (!myVehicleMarker) {
-        myVehicleMarker = L.marker(myPos, { icon: getLeafletVehicleIcon(true, '🚗'), zIndexOffset: 950 }).addTo(leafletMap);
-        myVehicleMarker.bindTooltip(myTooltip);
-      } else {
-        myVehicleMarker.setLatLng(myPos);
-        myVehicleMarker.setIcon(getLeafletVehicleIcon(isTarget, '🚗'));
-        myVehicleMarker.setTooltipContent(myTooltip);
-      }
-    } else if (myVehicleMarker) {
-      leafletMap.removeLayer(myVehicleMarker);
-      myVehicleMarker = null;
-    }
-
-    // 4. Other Connected Vehicles
-    const activeVids = new Set();
-    Object.entries(state.vehicles).forEach(([vid, v]) => {
-      if (vid === state.myVehicleId) return;
-      if (v && isValidCoordinate(v.lat, v.lng)) {
-        activeVids.add(vid);
-        const vPos = [v.lat, v.lng];
-        const vTooltip = `<b>Vehicle ${vid}</b><br>Lane: ${v.lane || 2}`;
-        if (!vehicleMarkers[vid]) {
-          vehicleMarkers[vid] = L.marker(vPos, { icon: getLeafletVehicleIcon(false, '🚘') }).addTo(leafletMap);
-          vehicleMarkers[vid].bindTooltip(vTooltip);
-        } else {
-          vehicleMarkers[vid].setLatLng(vPos);
-          vehicleMarkers[vid].setTooltipContent(vTooltip);
-        }
-      }
-    });
-
-    Object.keys(vehicleMarkers).forEach(vid => {
-      if (!activeVids.has(vid)) {
-        leafletMap.removeLayer(vehicleMarkers[vid]);
-        delete vehicleMarkers[vid];
-      }
-    });
-
-    // 5. Junction Marker
-    if (state.junction && isValidCoordinate(state.junction.lat, state.junction.lng)) {
-      const jPos = [state.junction.lat, state.junction.lng];
-      const isPrio = state.junction.priorityActive;
-      const jTooltip = `<b>Junction JUNC_01</b><br>Cycle: ${state.junction.currentState || 'NORMAL'}<br>Priority: ${isPrio ? 'GREEN CLEARANCE' : 'NORMAL CYCLE'}`;
-      if (!junctionMarker) {
-        junctionMarker = L.marker(jPos, { icon: getLeafletJunctionIcon(isPrio) }).addTo(leafletMap);
-        junctionMarker.bindTooltip(jTooltip);
-      } else {
-        junctionMarker.setLatLng(jPos);
-        junctionMarker.setIcon(getLeafletJunctionIcon(isPrio));
-        junctionMarker.setTooltipContent(jTooltip);
-      }
-    }
-
     updateMapTelemetryBanner();
   }
 
   function updateMapCorridor() {
-    if (!leafletMap) return;
-
+    if (!window.EVASMap) return;
     let pts = [];
     if (state.activeJourney && Array.isArray(state.activeJourney.route_points) && state.activeJourney.route_points.length >= 2) {
       pts = state.activeJourney.route_points;
     } else if (Array.isArray(state.activeRoutePoints) && state.activeRoutePoints.length >= 2) {
       pts = state.activeRoutePoints;
     }
-
-    if (pts.length >= 2) {
-      const latLngs = pts.map(p => [p.lat, p.lng]);
-      if (!corridorPolyline) {
-        corridorPolyline = L.polyline(latLngs, {
-          color: '#38BDF8',
-          weight: 6,
-          opacity: 0.85,
-          lineJoin: 'round',
-        }).addTo(leafletMap);
-      } else {
-        corridorPolyline.setLatLngs(latLngs);
-      }
-      if ($('legendCorridorItem')) $('legendCorridorItem').style.display = 'flex';
-    } else {
-      if (corridorPolyline) {
-        leafletMap.removeLayer(corridorPolyline);
-        corridorPolyline = null;
-      }
-      if ($('legendCorridorItem')) $('legendCorridorItem').style.display = 'none';
-    }
+    window.EVASMap.updateRoute(pts);
   }
 
   function updateMapTelemetryBanner() {
@@ -1698,62 +1491,15 @@
   }
 
   function centerOnAmbulance() {
-    if (!leafletMap) {
-      showToast('Map initializing...');
-      return;
-    }
-    if (state.ambulance && isValidCoordinate(state.ambulance.lat, state.ambulance.lng)) {
-      leafletMap.panTo([state.ambulance.lat, state.ambulance.lng]);
-      showToast('Centered on Ambulance');
-    } else {
-      showToast('Waiting for live ambulance telemetry');
-    }
+    if (window.EVASMap) window.EVASMap.centerAmbulance();
   }
 
   function centerOnMe() {
-    if (!leafletMap) {
-      showToast('Map initializing...');
-      return;
-    }
-    const myVeh = state.vehicles[state.myVehicleId] || state.myPosition;
-    if (myVeh && isValidCoordinate(myVeh.lat, myVeh.lng)) {
-      leafletMap.panTo([myVeh.lat, myVeh.lng]);
-      showToast(`Centered on ${state.myVehicleId}`);
-    } else {
-      showToast(`Waiting for vehicle ${state.myVehicleId} GPS position`);
-    }
+    if (window.EVASMap) window.EVASMap.centerVehicle();
   }
 
   function fitRouteBounds() {
-    if (!leafletMap) return;
-    if (corridorPolyline) {
-      try {
-        leafletMap.fitBounds(corridorPolyline.getBounds(), { padding: [40, 40] });
-        showToast('Fitted map to road route');
-        return;
-      } catch (e) {}
-    }
-
-    const points = [];
-    if (state.ambulance && isValidCoordinate(state.ambulance.lat, state.ambulance.lng)) {
-      points.push([state.ambulance.lat, state.ambulance.lng]);
-    }
-    const myVeh = state.vehicles[state.myVehicleId] || state.myPosition;
-    if (myVeh && isValidCoordinate(myVeh.lat, myVeh.lng)) {
-      points.push([myVeh.lat, myVeh.lng]);
-    }
-    if (state.destinationLocation && isValidCoordinate(state.destinationLocation.lat, state.destinationLocation.lng)) {
-      points.push([state.destinationLocation.lat, state.destinationLocation.lng]);
-    }
-
-    if (points.length >= 2) {
-      leafletMap.fitBounds(L.latLngBounds(points), { padding: [50, 50] });
-      showToast('Fitted map to active vehicle markers');
-    } else if (points.length === 1) {
-      leafletMap.panTo(points[0]);
-    } else {
-      showToast('No active route or markers to fit');
-    }
+    if (window.EVASMap) window.EVASMap.fitRoute();
   }
 
   // ==========================================================================
@@ -1976,32 +1722,33 @@
 
     let routeData = null;
 
-    // Try OSRM directly first
-    try {
-      const osrmUrl = `${state.routingUrl.replace(/\/$/, '')}/route/v1/driving/${startLng.toFixed(6)},${startLat.toFixed(6)};${destLng.toFixed(6)},${destLat.toFixed(6)}?overview=full&geometries=geojson`;
-      const res = await fetch(osrmUrl, { signal: AbortSignal.timeout(4500) });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.code === 'Ok' && json.routes && json.routes[0]) {
-          const r = json.routes[0];
-          const coords = r.geometry.coordinates; // [lng, lat]
-          routeData = {
-            points: coords.map(c => ({ lat: c[1], lng: c[0] })),
-            distance_m: r.distance,
-            duration_s: r.duration,
-            source: 'OSRM'
-          };
+    // Try backend /api/journey/route first (or custom external OSRM server if configured)
+    const isExternalOsrm = state.routingUrl && !state.routingUrl.includes('/api/journey/route');
+    if (isExternalOsrm) {
+      try {
+        const osrmUrl = `${state.routingUrl.replace(/\/$/, '')}/route/v1/driving/${startLng.toFixed(6)},${startLat.toFixed(6)};${destLng.toFixed(6)},${destLat.toFixed(6)}?overview=full&geometries=geojson`;
+        const res = await fetch(osrmUrl, { signal: AbortSignal.timeout(4500) });
+        if (res.ok) {
+          const json = await res.json();
+          if (json.code === 'Ok' && json.routes && json.routes[0]) {
+            const r = json.routes[0];
+            routeData = {
+              points: r.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] })),
+              distance_m: r.distance,
+              duration_s: r.duration,
+              source: 'OSRM'
+            };
+          }
         }
+      } catch (e) {
+        console.warn('Direct OSRM fetch failed, falling back to backend route endpoint:', e);
       }
-    } catch (e) {
-      console.warn('Direct OSRM fetch failed, falling back to backend route endpoint:', e);
     }
 
-    // Fallback to FastAPI backend /api/journey/route
     if (!routeData) {
       try {
         const backendRouteUrl = `/api/journey/route?origin_lat=${startLat}&origin_lng=${startLng}&dest_lat=${destLat}&dest_lng=${destLng}`;
-        const res = await fetch(backendRouteUrl);
+        const res = await fetch(backendRouteUrl, { signal: AbortSignal.timeout(5000) });
         if (res.ok) {
           const json = await res.json();
           if (json.points && json.points.length >= 2) {
@@ -2009,12 +1756,12 @@
               points: json.points,
               distance_m: json.distance_meters,
               duration_s: json.duration_seconds,
-              source: json.source || 'BACKEND'
+              source: json.source || 'OSRM'
             };
           }
         }
       } catch (e) {
-        console.warn('Backend route calculation also failed:', e);
+        console.warn('Backend route calculation failed:', e);
       }
     }
 
@@ -2076,7 +1823,7 @@
       distance_meters: parseFloat(distText) * 1000,
       duration_seconds: parseFloat(etaText) * 60,
       assigned_lane: state.assignedAmbulanceLane || 'CENTER',
-      admin_pin: '9911'
+      admin_pin: ($('regAdminPin') && $('regAdminPin').value) || undefined
     };
 
     showToast('Submitting Emergency Journey to Backend...');
@@ -2112,7 +1859,7 @@
       const res = await fetch('/api/journey/stop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ambulance_id: ambId, admin_pin: '9911' })
+        body: JSON.stringify({ ambulance_id: ambId, admin_pin: ($('regAdminPin') && $('regAdminPin').value) || undefined })
       });
       if (res.ok) {
         showToast('⏹ Emergency Journey Terminated.');
@@ -2185,23 +1932,21 @@
       if (btnVeh) btnVeh.classList.remove('active');
       if (panelAmb) panelAmb.style.display = 'block';
       if (panelVeh) panelVeh.style.display = 'none';
+      attachMapToCurrentView();
 
       state.myVehicleId = 'AMB01';
       state.myAmbulanceId = 'AMB01';
       showToast('Switched to AMBULANCE MODE (AMB01)');
 
-      // Register role on backend
+      // Fetch existing ambulance config without hardcoded PIN
       try {
-        await fetch('/api/device/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            device_id: 'AMB01',
-            role: 'AMBULANCE',
-            admin_pin: '9911',
-            configured_lane: state.assignedAmbulanceLane || 'CENTER'
-          })
-        });
+        const cfgRes = await fetch('/api/ambulance/config?ambulance_id=AMB01');
+        if (cfgRes.ok) {
+          const cfgData = await cfgRes.json();
+          if (cfgData.configured_lane) {
+            state.assignedAmbulanceLane = cfgData.configured_lane;
+          }
+        }
       } catch (e) {}
 
       // Check for active journey from backend
@@ -2219,6 +1964,7 @@
       if (btnAmb) btnAmb.classList.remove('active');
       if (panelVeh) panelVeh.style.display = 'block';
       if (panelAmb) panelAmb.style.display = 'none';
+      attachMapToCurrentView();
 
       state.myVehicleId = 'V002';
       showToast('Switched to NORMAL VEHICLE MODE (V002)');
@@ -2264,12 +2010,6 @@
     });
 
     attachMapToCurrentView();
-
-    if (leafletMap) {
-      setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(true); }, 50);
-      setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(true); }, 250);
-      setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(true); }, 600);
-    }
 
     if (tabName === 'camera') {
       pollCameraTelemetry();
@@ -2374,30 +2114,30 @@
       });
     }
 
-    // Camera Source Buttons
-    $('btnSourceUsb').addEventListener('click', async () => {
-      $('btnSourceUsb').classList.add('active');
-      $('btnSourceSim').classList.remove('active');
-      showToast('Selected Physical USB Camera (0)');
-      await fetch('/api/camera/source', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: 0, vehicle_id: state.myVehicleId })
+    // Camera Source Buttons (null-guarded; smartphone camera is primary)
+    const btnSourcePhone = $('btnSourcePhone');
+    const btnSourceSim = $('btnSourceSim');
+    if (btnSourcePhone) {
+      btnSourcePhone.addEventListener('click', async () => {
+        btnSourcePhone.classList.add('active');
+        if (btnSourceSim) btnSourceSim.classList.remove('active');
+        showToast('Selected Smartphone Rear Camera');
+        startPhoneCamera();
       });
-      pollCameraTelemetry();
-    });
-
-    $('btnSourceSim').addEventListener('click', async () => {
-      $('btnSourceSim').classList.add('active');
-      $('btnSourceUsb').classList.remove('active');
-      showToast('Switching to Prerecorded Video Test Mode...');
-      await fetch('/api/camera/source', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: 'prerecorded', vehicle_id: state.myVehicleId })
+    }
+    if (btnSourceSim) {
+      btnSourceSim.addEventListener('click', async () => {
+        btnSourceSim.classList.add('active');
+        if (btnSourcePhone) btnSourcePhone.classList.remove('active');
+        showToast('Switching to Prerecorded Video Test Mode (SIMULATED)...');
+        await fetch('/api/camera/source', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source: 'prerecorded', vehicle_id: state.myVehicleId })
+        }).catch(() => {});
+        pollCameraTelemetry();
       });
-      pollCameraTelemetry();
-    });
+    }
 
     // Priority Test Buttons
     $('btnTestPriorityTrigger').addEventListener('click', async () => {
@@ -2512,7 +2252,7 @@
         if (rInput && rInput.value.trim()) state.routingUrl = rInput.value.trim();
         localStorage.setItem('evas_tile_url', state.tileUrl);
         localStorage.setItem('evas_routing_url', state.routingUrl);
-        if (tileLayer) tileLayer.setUrl(state.tileUrl);
+        if (window.EVASMap) window.EVASMap.setTileUrl(state.tileUrl);
         if ($('settingsMapNotice')) {
           $('settingsMapNotice').style.display = 'block';
           setTimeout(() => { $('settingsMapNotice').style.display = 'none'; }, 3000);
@@ -2779,16 +2519,19 @@
       if (!res.ok) return;
       const data = await res.json();
 
-      // Ambulance state from backend
+      // Ambulance state from backend (preserve real timestamp and simulated flag)
       if (data.ambulance_state && isValidCoordinate(data.ambulance_state.lat, data.ambulance_state.lng)) {
         state.ambulance = {
           id: data.ambulance_state.ambulance_id || 'AMB01',
           lat: data.ambulance_state.lat,
           lng: data.ambulance_state.lng,
-          speedKmh: data.ambulance_state.speed_kmh || 0,
-          headingDeg: data.ambulance_state.heading_deg || 0,
-          emergency: data.ambulance_state.emergency ?? true,
+          speedKmh: data.ambulance_state.speed_kmh ?? 0,
+          headingDeg: data.ambulance_state.heading_deg ?? 0,
+          emergency: data.ambulance_state.emergency ?? false,
           lane: data.ambulance_state.lane || 2,
+          ts: data.ambulance_state.ts || null,
+          receivedAt: data.ambulance_state.received_at || null,
+          simulated: Boolean(data.ambulance_state.simulated),
         };
       } else if (!data.ambulance_connected && (!state.activeAlert || state.activeAlert.emergencyState === false)) {
         if (!state.isDemoModeActive) {
@@ -2796,8 +2539,16 @@
         }
       }
 
-      // Vehicle states from backend
+      // Vehicle states from backend (support both numeric and string lane labels)
       if (data.vehicle_states && !state.isDemoModeActive) {
+        const parseLaneLabel = (lv) => {
+          if (lv === null || lv === undefined) return null;
+          const s = String(lv).trim().toUpperCase();
+          if (s === '1' || s === 'LEFT') return 1;
+          if (s === '2' || s === 'CENTER') return 2;
+          if (s === '3' || s === 'RIGHT') return 3;
+          return null;
+        };
         const updated = {};
         for (const [vid, v] of Object.entries(data.vehicle_states)) {
           if (v && isValidCoordinate(v.lat, v.lng)) {
@@ -2805,9 +2556,12 @@
               id: vid,
               lat: v.lat,
               lng: v.lng,
-              speedKmh: v.speed_kmh || 0,
-              headingDeg: v.heading_deg || 0,
-              lane: v.lane ? parseInt(v.lane, 10) : 2,
+              speedKmh: v.speed_kmh ?? 0,
+              headingDeg: v.heading_deg ?? 0,
+              lane: parseLaneLabel(v.lane),
+              laneLabel: v.lane ? String(v.lane).toUpperCase() : 'UNKNOWN',
+              ts: v.ts || null,
+              simulated: Boolean(v.simulated),
             };
           }
         }
@@ -2860,13 +2614,18 @@
       startPhoneCamera();
     }
 
-    // Synchronize map & routing configuration from backend
+    // Synchronize map & routing configuration from backend (only update URL if changed)
     fetch('/api/config')
       .then(res => res.json())
       .then(cfg => {
-        if (cfg && cfg.tile_url && !localStorage.getItem('evas_tile_url')) {
-          state.tileUrl = cfg.tile_url;
-          if (tileLayer) tileLayer.setUrl(state.tileUrl);
+        if (cfg && cfg.tile_url) {
+          const resolvedUrl = cfg.tile_url.startsWith('http')
+            ? cfg.tile_url
+            : `${window.location.origin}${cfg.tile_url.startsWith('/') ? '' : '/'}${cfg.tile_url}`;
+          if (resolvedUrl !== state.tileUrl) {
+            state.tileUrl = resolvedUrl;
+            if (window.EVASMap) window.EVASMap.setTileUrl(state.tileUrl);
+          }
         }
       })
       .catch(() => {});
