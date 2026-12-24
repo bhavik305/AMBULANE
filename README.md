@@ -93,6 +93,22 @@ API documentation available at `http://localhost:8000/docs`.
 
 ---
 
+## Phone testing (HTTPS)
+
+Mobile browsers require HTTPS (a secure context) for `getUserMedia()` rear-camera access and browser geolocation over a LAN IP. Run the dual HTTP + HTTPS launcher so phones can use `https://<LAN-IP>:8443` while ESP32 hardware continues using `ws://<LAN-IP>:8000`:
+
+```bash
+# Windows
+run_https.bat
+
+# Or directly
+python backend/run_https.py
+```
+
+On startup, `backend/run_https.py` auto-generates a self-signed certificate in `backend/certs/` (for `localhost`, `127.0.0.1`, and your current LAN IP) and prints the phone URL (`https://<LAN-IP>:8443/frontend/index.html`). On the first visit from your phone, accept the self-signed certificate warning.
+
+---
+
 ## Hardware Configuration (Ambulance Unit)
 
 | ESP32 Pin | NEO-6M GPS Pin | Description |

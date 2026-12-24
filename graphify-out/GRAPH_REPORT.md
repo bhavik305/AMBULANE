@@ -1,17 +1,17 @@
-# Graph Report - MINOR  (2026-12-22)
+# Graph Report - MINOR  (2026-12-24)
 
 ## Corpus Check
-- 141 files · ~90,413 words
+- 142 files · ~91,125 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 68 file(s) not represented in the graph (top: .xml 19, .xcconfig 8, (none) 7)
+- Unclassified: 69 file(s) not represented in the graph (top: .xml 19, .xcconfig 8, (none) 7)
 
 ## Summary
-- 1925 nodes · 3489 edges · 109 communities (88 shown, 21 thin omitted)
-- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 186 edges (avg confidence: 0.89)
+- 1946 nodes · 3528 edges · 122 communities (96 shown, 26 thin omitted)
+- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 187 edges (avg confidence: 0.89)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a36fc42d`
+- Built from commit: `6983a336`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -19,7 +19,7 @@
 - app_state.dart
 - app.js
 - GeneratedPluginRegistrant.swift
-- camera.py
+- test_camera_ml_junction.py
 - lane_detection.py
 - time
 - WebSocketManager
@@ -29,7 +29,7 @@
 - my_application.cc
 - websocket_service.dart
 - simulation_engine.dart
-- emergency_alert.dart
+- vehicle_node.dart
 - VehicleCameraManager
 - route_engine.py
 - dependencies
@@ -49,7 +49,7 @@
 - Tool Orchestration
 - location_service.dart
 - alert_sound_service.dart
-- get_ws_manager
+- models.py
 - train_lane_model.py
 - main.dart
 - operator_map_screen.dart
@@ -77,15 +77,15 @@
 - Jt
 - _fit_lane_lines
 - Agent: General
-- list_demo_scenarios
-- time
+- run_https.py
+- test_step4_validation.py
 - StatelessWidget
 - widget_test.dart
 - i
 - oi
 - Point
 - Size
-- models.py
+- journey_service.py
 - Agent: Verify
 - The 7 Attack Vectors
 - Model-Native Optimization Notes (Gemini tuned)
@@ -113,13 +113,23 @@
 - SESSION_FAILURES.md
 - LaunchImage.imageset/README.md
 - settings_screen.dart
-- haversine_distance_m
+- emergency_alert.dart
+- sys
 - load_deterministic_scenario
 - ambulance.js
+- verify.py
+- doctor.py
 - EvasMapEngine
+- _handle_telemetry
 - EVAS / AMBULANE v2.0 — Clean Architecture & Authoritative Contract
 - test_step7_camera.py
 - road_service.py
+- detect_project.py
+- EVAS / AMBULANE — Engineering Audit Report
+- list_demo_scenarios
+- test_eta_triggered_priority_logic
+- test_esp32_firmware_simulation.py
+- test_criterion_12_esp32_command_validation_and_ack
 
 ## God Nodes (most connected - your core abstractions)
 1. `AmbulanceState` - 56 edges
@@ -136,19 +146,19 @@
 ## Surprising Connections (you probably didn't know these)
 - `Simulation Firmware Design (`esp32_benchtwin_sim.ino`)` --references--> `AmbulanceTelemetry`  [INFERRED]
   firmware/README.md → backend/models.py
-- `Prioritized Defect Register` --references--> `MatchingEngine`  [INFERRED]
-  AUDIT_REPORT.md → backend/matching_engine.py
 - `Prioritized Defect Register` --references--> `LightAspects`  [INFERRED]
   AUDIT_REPORT.md → backend/models.py
 - `Prioritized Defect Register` --references--> `sendTelemetry()`  [INFERRED]
   AUDIT_REPORT.md → frontend/ambulance/ambulance.js
+- `Prioritized Defect Register` --references--> `MatchingEngine`  [INFERRED]
+  AUDIT_REPORT.md → backend/matching_engine.py
 - `train_and_export()` --uses--> `LaneFeatureNet`  [INFERRED]
   backend/ai/train_lane_model.py → backend/ai/model_def.py
 
 ## Import Cycles
 - None detected.
 
-## Communities (109 total, 21 thin omitted)
+## Communities (122 total, 26 thin omitted)
 
 ### Community 0 - "app_state.dart"
 Cohesion: 0.03
@@ -162,33 +172,33 @@ Nodes (46): attachMapToCurrentView(), calculateRoutePreview(), captureAndAnalyze
 Cohesion: 0.06
 Nodes (17): audioplayers_darwin, Cocoa, device_info_plus, Flutter, FlutterMacOS, Foundation, AppDelegate, SceneDelegate (+9 more)
 
-### Community 3 - "camera.py"
-Cohesion: 0.16
-Nodes (6): detect_image_format(), upload_frame(), get_ambulance_config(), get_device(), get_device_service(), test_device_registration_role_protection()
+### Community 3 - "test_camera_ml_junction.py"
+Cohesion: 0.10
+Nodes (10): clean_singletons(), _create_sample_road_frame(), test_junction_websocket_and_telemetry_flow(), test_neural_lane_inference(), clean_manager(), test_vehicle_ws_and_alert_dispatch(), test_vehicle_ws_malformed_resilience(), client() (+2 more)
 
 ### Community 4 - "lane_detection.py"
-Cohesion: 0.13
-Nodes (13): _compute_grounded_confidence(), detect_lane(), decode_frame(), extract_road_roi(), preprocess_frame(), test_criterion_4_lane_unknown_on_occluded_image(), test_direct_process_frame_with_map_fusion(), _create_synthetic_road_frame() (+5 more)
+Cohesion: 0.15
+Nodes (13): detect_lane(), decode_frame(), extract_road_roi(), preprocess_frame(), test_criterion_3_ml_inference_on_real_image(), test_criterion_4_lane_unknown_on_occluded_image(), test_direct_process_frame_with_map_fusion(), _create_synthetic_road_frame() (+5 more)
 
 ### Community 5 - "time"
 Cohesion: 0.15
-Nodes (16): DefaultMatchingEngine, MatchingEngine, MatchResult, AmbulanceState, VehicleState, test_criterion_7_normal_vehicle_matching(), test_criterion_8_stale_telemetry_protection(), test_ambulance_invalid_coordinates_handled_safely() (+8 more)
+Nodes (19): DefaultMatchingEngine, filter_by_distance(), MatchingConfig, AmbulanceState, VehicleState, test_criterion_7_normal_vehicle_matching(), test_criterion_8_stale_telemetry_protection(), test_ambulance_invalid_coordinates_handled_safely() (+11 more)
 
 ### Community 6 - "WebSocketManager"
-Cohesion: 0.08
-Nodes (4): test_models_detect_stale_device_ts_even_with_fresh_received_at(), test_websocket_manager_disconnect_race_preserves_new_connection(), test_staleness_and_manager(), WebSocketManager
+Cohesion: 0.09
+Nodes (3): test_websocket_manager_disconnect_race_preserves_new_connection(), test_staleness_and_manager(), WebSocketManager
 
 ### Community 7 - "test_camera_ml_junction.py"
-Cohesion: 0.10
-Nodes (8): get_lane_model(), DeepLearningLaneModel, LaneDetectionModel, load_model(), LaneFeatureNet, test_criterion_3_ml_inference_on_real_image(), test_ai_model_honesty_and_invalid_frame(), test_model_scaffold()
+Cohesion: 0.11
+Nodes (8): _compute_grounded_confidence(), get_lane_model(), DeepLearningLaneModel, LaneDetectionModel, load_model(), LaneFeatureNet, test_ai_model_honesty_and_invalid_frame(), test_model_scaffold()
 
 ### Community 8 - "junction.py"
-Cohesion: 0.13
-Nodes (9): _allow_simulation(), get_all_junctions(), junction_websocket(), JunctionConfigUpdate, ManualPriorityTrigger, report_junction_hardware_state(), _require_junction_auth(), trigger_manual_priority() (+1 more)
+Cohesion: 0.15
+Nodes (10): _allow_simulation(), get_all_junctions(), junction_websocket(), JunctionConfigUpdate, ManualPriorityTrigger, report_junction_hardware_state(), _require_junction_auth(), trigger_manual_priority() (+2 more)
 
 ### Community 9 - "RouteEngine"
-Cohesion: 0.09
-Nodes (14): MatchingConfig, create_default_route_engine(), OSRMRouteEngine, Route, RouteEngine, RoutePoint, RoutingError, test_vehicle_outside_corridor_on_parallel_street() (+6 more)
+Cohesion: 0.07
+Nodes (12): calculate_route(), get_active_journey(), get_app_config(), get_road_route(), routing_status(), OSRMRouteEngine, RouteEngine, RoutingError (+4 more)
 
 ### Community 10 - "my_application.cc"
 Cohesion: 0.08
@@ -202,13 +212,17 @@ Nodes (24): _activeVehicleId, _alertController, _channel, _clearController, conn
 Cohesion: 0.06
 Nodes (25): alertZoneMeters, _ambulance, baseLat, baseLng, calculateDistanceMeters, _degToRad, dispose, evaluateTargeting (+17 more)
 
-### Community 13 - "emergency_alert.dart"
-Cohesion: 0.07
-Nodes (27): ambulanceId, ambulanceLane, ambulanceLat, ambulanceLon, distanceMeters, emergencyState, etaSeconds, fromJson (+19 more)
+### Community 13 - "vehicle_node.dart"
+Cohesion: 0.13
+Nodes (14): copyWith, fromJson, headingDeg, id, isEmergencyVehicle, isTargeted, label, lane (+6 more)
 
 ### Community 14 - "VehicleCameraManager"
 Cohesion: 0.09
 Nodes (4): VehicleCameraManager, test_camera_manager_lifecycle(), test_criterion_1_camera_still_image_interval(), test_criterion_2_camera_unavailable_handling()
+
+### Community 15 - "route_engine.py"
+Cohesion: 0.08
+Nodes (11): Prioritized Defect Register, get_matching_engine(), _parse_lane(), create_default_matching_engine(), MatchingEngine, MatchResult, bearing_deg(), Corridor (+3 more)
 
 ### Community 16 - "dependencies"
 Cohesion: 0.08
@@ -219,12 +233,12 @@ Cohesion: 0.09
 Nodes (4): a(), Ci(), l(), x()
 
 ### Community 18 - "test_final_audit_suite.py"
-Cohesion: 0.07
-Nodes (16): list_devices(), register_device(), update_ambulance_config(), DeviceService, get_ambulance_admin_pin(), AmbulanceConfigRequest, DevicePublicView, DeviceRegisterRequest (+8 more)
+Cohesion: 0.06
+Nodes (22): get_ambulance_config(), get_device(), list_devices(), register_device(), update_ambulance_config(), DeviceService, get_ambulance_admin_pin(), get_device_service() (+14 more)
 
 ### Community 19 - "JunctionService"
 Cohesion: 0.10
-Nodes (9): get_junction_auth_key(), JunctionService, JunctionState, LightAspects, test_criterion_13_conflicting_green_prevention(), test_criterion_14_physical_led_honest_hardware_status(), test_criterion_9_eta_threshold_triggering_and_deduplication(), test_junction_safety_no_fake_ack_and_interlock() (+1 more)
+Nodes (7): get_junction_auth_key(), JunctionService, test_criterion_13_conflicting_green_prevention(), test_criterion_14_physical_led_honest_hardware_status(), test_criterion_9_eta_threshold_triggering_and_deduplication(), test_junction_safety_no_fake_ack_and_interlock(), test_junction_canonical_fsm_interlock_and_auth()
 
 ### Community 20 - "test_evas_full_integration.py"
 Cohesion: 0.08
@@ -235,20 +249,20 @@ Cohesion: 0.14
 Nodes (4): wWinMain(), CreateAndAttachConsole(), GetCommandLineArguments(), Utf8FromUtf16()
 
 ### Community 22 - "test_master_audit_suite.py"
-Cohesion: 0.10
-Nodes (10): clean_singletons(), clean_manager(), client(), _make_road_jpeg(), test_ai_valid_dark_and_blank_frames(), test_ambulance_and_vehicle_ws_validation(), test_camera_upload_endpoint_validation(), test_junction_ws_rejects_bad_token() (+2 more)
+Cohesion: 0.22
+Nodes (5): _make_road_jpeg(), test_ai_valid_dark_and_blank_frames(), test_ambulance_and_vehicle_ws_validation(), test_camera_upload_endpoint_validation(), test_junction_ws_rejects_bad_token()
 
 ### Community 23 - "colors.dart"
 Cohesion: 0.10
 Nodes (19): accent, accentMuted, AppColors, background, border, borderSubtle, emergency, emergencyBg (+11 more)
 
 ### Community 24 - "main.py"
-Cohesion: 0.12
-Nodes (12): _add_to_mem_cache(), _count_disk_tiles(), _fetch_upstream_tile(), _get_fallback_tile(), _get_http_client(), get_map_diagnostics(), get_map_tile(), _is_valid_png() (+4 more)
+Cohesion: 0.08
+Nodes (14): _add_to_mem_cache(), _count_disk_tiles(), _fetch_upstream_tile(), _get_fallback_tile(), _get_http_client(), get_map_diagnostics(), get_map_tile(), _is_valid_png() (+6 more)
 
 ### Community 25 - "camera.py"
-Cohesion: 0.10
-Nodes (13): CameraAccessRequest, CameraConfigRequest, CameraSourceRequest, FrameResponse, get_camera_preview(), get_camera_telemetry(), LaneDetectionResult, process_frame() (+5 more)
+Cohesion: 0.06
+Nodes (24): CameraAccessRequest, CameraConfigRequest, CameraSourceRequest, detect_image_format(), FrameResponse, get_camera_preview(), get_camera_telemetry(), LaneDetectionResult (+16 more)
 
 ### Community 26 - "win32_window.cpp"
 Cohesion: 0.16
@@ -263,8 +277,8 @@ Cohesion: 0.12
 Nodes (4): FlutterWindow, flutter_controller_, FlutterWindow::FlutterWindow(), project_
 
 ### Community 29 - "main.py"
-Cohesion: 0.15
-Nodes (6): ambulance_ui_redirect(), app_ui_redirect(), disable_app_asset_cache(), lifespan(), map_test_ui_redirect(), root()
+Cohesion: 0.09
+Nodes (9): list_demo_scenarios(), load_deterministic_scenario(), ambulance_ui_redirect(), app_ui_redirect(), disable_app_asset_cache(), lifespan(), map_test_ui_redirect(), root() (+1 more)
 
 ### Community 30 - "Tool Orchestration"
 Cohesion: 0.06
@@ -278,9 +292,9 @@ Nodes (10): dispose, getCurrentLocation, _instance, _locationController, Locatio
 Cohesion: 0.12
 Nodes (12): AlertFeedbackService, dispose, _hasVibrator, init, _instance, _isActive, startAlert, stopAlert (+4 more)
 
-### Community 33 - "get_ws_manager"
-Cohesion: 0.06
-Nodes (20): ambulance_websocket(), _handle_telemetry(), _serialize_state(), list_demo_scenarios(), health(), list_canonical_devices(), list_canonical_junctions(), list_canonical_vehicles() (+12 more)
+### Community 33 - "models.py"
+Cohesion: 0.14
+Nodes (9): _handle_telemetry(), _serialize_state(), vehicle_websocket(), JunctionConfig, JunctionLights, JunctionState, LightAspects, SignalPriorityRequest (+1 more)
 
 ### Community 35 - "main.dart"
 Cohesion: 0.18
@@ -319,20 +333,20 @@ Cohesion: 0.24
 Nodes (4): Win32Window, child_content_, quit_on_close_, window_handle_
 
 ### Community 44 - "test_camera_ml_junction.py"
-Cohesion: 0.11
-Nodes (6): get_vehicle_tracker(), TemporalLaneTracker, _create_sample_road_frame(), test_junction_websocket_and_telemetry_flow(), test_neural_lane_inference(), test_temporal_lane_tracker()
+Cohesion: 0.17
+Nodes (3): get_vehicle_tracker(), TemporalLaneTracker, test_temporal_lane_tracker()
 
 ### Community 45 - "json"
-Cohesion: 0.07
-Nodes (27): count_source_files(), detect_language(), main(), suggest_budget(), imported_plugin_names(), main(), sha256(), main() (+19 more)
+Cohesion: 0.45
+Nodes (6): _fetch_status(), main(), _print(), test_ambulance(), test_malformed_global(), test_vehicles()
 
 ### Community 46 - "telemetry_card.dart"
 Cohesion: 0.20
 Nodes (6): accentColor, build, icon, title, unit, value
 
 ### Community 47 - "alert_banner_widget.dart"
-Cohesion: 0.20
-Nodes (6): EmergencyAlert, alert, build, _buildMetric, onClearLaneLeft, onClearLaneRight
+Cohesion: 0.22
+Nodes (5): alert, build, _buildMetric, onClearLaneLeft, onClearLaneRight
 
 ### Community 48 - "ambulance/manifest.json"
 Cohesion: 0.20
@@ -378,9 +392,13 @@ Nodes (3): _filter_lane_colors(), _fit_lane_lines(), generate_lane_overlay()
 Cohesion: 0.10
 Nodes (20): Agent: General, Always run the full chain for the language, Before Writing Any Code, Cite verbatim, Code Standards, Compare to baseline, Don't over-engineer, Execution Protocol (+12 more)
 
-### Community 62 - "time"
-Cohesion: 0.12
-Nodes (11): AmbulanceTelemetry, VehicleTelemetry, test_eta_triggered_priority_logic(), test_esp32_telemetry_flow(), test_criterion_12_esp32_command_validation_and_ack(), test_vehicle_ws_and_alert_dispatch(), test_vehicle_ws_malformed_resilience(), test_ambulance_telemetry_coordinate_out_of_range() (+3 more)
+### Community 61 - "run_https.py"
+Cohesion: 0.13
+Nodes (5): _cert_matches_san(), detect_lan_ip(), ensure_self_signed_cert(), main(), serve_dual()
+
+### Community 62 - "test_step4_validation.py"
+Cohesion: 0.53
+Nodes (4): AmbulanceTelemetry, test_ambulance_telemetry_coordinate_out_of_range(), test_ambulance_telemetry_invalid_speed_and_heading(), test_ambulance_telemetry_valid()
 
 ### Community 63 - "StatelessWidget"
 Cohesion: 0.33
@@ -402,9 +420,9 @@ Nodes (3): Point, x, y
 Cohesion: 0.50
 Nodes (3): Size, height, width
 
-### Community 69 - "models.py"
-Cohesion: 0.07
-Nodes (16): calculate_route(), get_active_journey(), get_app_config(), _get_local_ip(), start_journey(), stop_journey(), get_journey_service(), JourneyService (+8 more)
+### Community 69 - "journey_service.py"
+Cohesion: 0.13
+Nodes (11): _get_local_ip(), start_journey(), stop_journey(), dispatch_alerts_and_fleet(), get_journey_service(), JourneyService, ActiveJourney, StartJourneyRequest (+3 more)
 
 ### Community 70 - "Agent: Verify"
 Cohesion: 0.10
@@ -419,8 +437,8 @@ Cohesion: 0.12
 Nodes (16): 10. Integration with GRAVITAS Tiers, 11. Portability Notes (tuned on Gemini, re-validate elsewhere), 12. Anti-patterns for Gemini, 1. Adaptive Reasoning, 2. Outcome-First Prompting, 3. Few-Shot Examples — Gemini's Strongest Lever, 4. Markdown Structure Over XML, 5. Context Window — Large, But Use Wisely (+8 more)
 
 ### Community 75 - "test_evas_rebuild.py"
-Cohesion: 0.12
-Nodes (11): bearing_deg(), _base_amb(), _make_road_jpeg(), _make_veh(), _offset_latlng(), test_camera_upload_validation_and_honest_ai_diagnostics(), test_deterministic_simulated_e2e_flow(), test_map_tile_proxy_upstream_failure_uses_no_store_fallback() (+3 more)
+Cohesion: 0.11
+Nodes (11): Route, _base_amb(), _make_road_jpeg(), _make_veh(), _offset_latlng(), test_camera_upload_validation_and_honest_ai_diagnostics(), test_deterministic_simulated_e2e_flow(), test_map_tile_proxy_upstream_failure_uses_no_store_fallback() (+3 more)
 
 ### Community 80 - "Memory Protocol"
 Cohesion: 0.12
@@ -471,8 +489,8 @@ Cohesion: 0.22
 Nodes (8): 1. Tabletop Hardware Pinout & Wiring, 2. Safety State Machine & Interlocks, 3. Communication Protocol, 4. Compilation & Flashing Instructions, ESP32 Junction Traffic Signal Hardware Controller, Hardware Safety Interlocks:, Priority Request (`Backend -> ESP32` over `/ws/junction/{junction_id}`):, Telemetry Packet (`ESP32 -> Backend`):
 
 ### Community 92 - "AMBULANE: Lane-Aware Intelligent Emergency Vehicle Alert & Clearance System"
-Cohesion: 0.22
-Nodes (8): 1. Install Dependencies, 2. Run Test Suites, 3. Launch Backend, AMBULANE: Lane-Aware Intelligent Emergency Vehicle Alert & Clearance System, Directory Structure, Hardware Configuration (Ambulance Unit), Quickstart, System Architecture
+Cohesion: 0.20
+Nodes (9): 1. Install Dependencies, 2. Run Test Suites, 3. Launch Backend, AMBULANE: Lane-Aware Intelligent Emergency Vehicle Alert & Clearance System, Directory Structure, Hardware Configuration (Ambulance Unit), Phone testing (HTTPS), Quickstart (+1 more)
 
 ### Community 93 - "Gravitas -- Model Routing Reference"
 Cohesion: 0.25
@@ -490,9 +508,29 @@ Nodes (7): Dependency-Directed Recon, Extended Recon (unfamiliar codebase or hig
 Cohesion: 0.12
 Nodes (14): build, build, _buildAmbulanceApproachCard, _buildSafeCard, build, _buildCard, _buildSwitchRow, createState (+6 more)
 
+### Community 102 - "emergency_alert.dart"
+Cohesion: 0.13
+Nodes (14): ambulanceId, ambulanceLane, ambulanceLat, ambulanceLon, distanceMeters, EmergencyAlert, emergencyState, etaSeconds (+6 more)
+
+### Community 103 - "sys"
+Cohesion: 0.29
+Nodes (6): _fetch_status(), main(), _print(), _fetch_status(), main(), _print()
+
 ### Community 105 - "ambulance.js"
-Cohesion: 0.22
-Nodes (13): EVAS / AMBULANE — Engineering Audit Report, Prioritized Defect Register, Validation Strategy, connectWs(), fmt(), sendTelemetry(), setConn(), setGps() (+5 more)
+Cohesion: 0.33
+Nodes (10): connectWs(), fmt(), sendTelemetry(), setConn(), setGps(), show(), startGps(), stopGps() (+2 more)
+
+### Community 106 - "verify.py"
+Cohesion: 0.33
+Nodes (3): main(), detect_language(), run_verification()
+
+### Community 107 - "doctor.py"
+Cohesion: 0.43
+Nodes (3): imported_plugin_names(), main(), sha256()
+
+### Community 109 - "_handle_telemetry"
+Cohesion: 0.29
+Nodes (3): ambulance_websocket(), _handle_telemetry(), _serialize_state()
 
 ### Community 110 - "EVAS / AMBULANE v2.0 — Clean Architecture & Authoritative Contract"
 Cohesion: 0.33
@@ -502,24 +540,28 @@ Nodes (5): 1. Primary Frontend Architecture Decision, 2. Backend Module Layout, 
 Cohesion: 0.12
 Nodes (5): RoadAttributes, RoadService, test_road_service_fusion_camera_only_when_map_missing(), test_road_service_fusion_map_and_camera(), test_road_service_fusion_unknown_when_visibility_insufficient()
 
+### Community 113 - "detect_project.py"
+Cohesion: 0.48
+Nodes (4): count_source_files(), detect_language(), main(), suggest_budget()
+
 ## Knowledge Gaps
 - **216 isolated node(s):** `AppColors`, `background`, `surface`, `surfaceElevated`, `accent` (+211 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1044 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **21 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1055 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **26 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `VehicleState` connect `time` to `get_ws_manager`, `camera.py`, `lane_detection.py`, `models.py`, `haversine_distance_m`, `WebSocketManager`, `RouteEngine`, `test_evas_rebuild.py`, `test_final_audit_suite.py`, `test_master_audit_suite.py`, `time`?**
-  _High betweenness centrality (0.016) - this node is a cross-community bridge._
+- **Why does `AppState` connect `settings_screen.dart` to `app_state.dart`, `main.dart`, `operator_map_screen.dart`, `StatelessWidget`?**
+  _High betweenness centrality (0.023) - this node is a cross-community bridge._
 - **Are the 12 inferred relationships involving `AmbulanceState` (e.g. with `_serialize_state()` and `trigger_manual_priority()`) actually correct?**
   _`AmbulanceState` has 12 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `AppColors`, `background`, `surface` to the rest of the system?**
   _216 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `app_state.dart` be split into smaller, more focused modules?**
   _Cohesion score 0.029850746268656716 - nodes in this community are weakly interconnected._
-- **Why does `WebSocketManager` connect `WebSocketManager` to `time`, `get_ws_manager`, `time`, `test_master_audit_suite.py`?**
-  _High betweenness centrality (0.012) - this node is a cross-community bridge._
+- **Why does `AmbulanceState` connect `time` to `models.py`, `test_camera_ml_junction.py`, `journey_service.py`, `WebSocketManager`, `junction.py`, `test_evas_rebuild.py`, `_handle_telemetry`, `route_engine.py`, `test_final_audit_suite.py`, `JunctionService`, `test_eta_triggered_priority_logic`, `test_master_audit_suite.py`, `camera.py`, `main.py`, `test_step4_validation.py`?**
+  _High betweenness centrality (0.022) - this node is a cross-community bridge._
 - **Are the 6 inferred relationships involving `VehicleState` (e.g. with `upload_frame()` and `_serialize_state()`) actually correct?**
   _`VehicleState` has 6 INFERRED edges - model-reasoned connections that need verification._
 - **Should `app.js` be split into smaller, more focused modules?**

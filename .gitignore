@@ -33,3 +33,6 @@ graphify-out/cache/
 # Local Map Tile Cache
 backend/cache/
 backend/data/
+
+# Auto-generated HTTPS development certificates
+backend/certs/
